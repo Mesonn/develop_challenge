@@ -1,0 +1,47 @@
+# Test environment: PACS (Orthanc) -> DICOM node (BridgeLink) -> our app -> DMS mock (Mockoon).
+#
+#   Orthanc     web UI http://localhost:8042   DICOM AE "ORTHANC"    port 4242
+#   BridgeLink  API    https://localhost:8443  DICOM AE "DMSGATEWAY" port 11112 (after channel deploy)
+#   Mockoon     d.velop DMS mock http://localhost:3001
+services:
+
+  orthanc:
+    image: orthancteam/orthanc:latest
+    ports:
+      - "8042:8042"   # REST API + web UI (Orthanc Explorer)
+      - "4242:4242"   # DICOM
+    environment:
+      ORTHANC__NAME: "Test PACS"
+      ORTHANC__DICOM_AET: "ORTHANC"
+      ORTHANC__AUTHENTICATION_ENABLED: "false"   # local test only
+      # Known DICOM nodes. "gateway" = our node; Orthanc sends C-STORE / C-MOVE results there.
+      ORTHANC__DICOM_MODALITIES: |
+        { "gateway": [ "DMSGATEWAY", "bridgelink", 11112 ] }
+      # Allow C-ECHO / C-FIND / C-MOVE requests from our Pull scheduler (Part B).
+      ORTHANC__DICOM_ALWAYS_ALLOW_ECHO: "true"
+      ORTHANC__DICOM_ALWAYS_ALLOW_FIND: "true"
+      ORTHANC__DICOM_ALWAYS_ALLOW_MOVE: "true"
+    volumes:
+      - orthanc-db:/var/lib/orthanc/db
+
+  bridgelink:
+    image: innovarhealthcare/bridgelink:26.9.0
+    ports:
+      - "8443:8443"     # admin REST API (used by our app to import/deploy the channel)
+      - "11112:11112"   # DICOM listener of the deployed channel
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets the channel reach the Spring app on the host during development
+    volumes:
+      - bridgelink-appdata:/opt/bridgelink/appdata
+
+  mockoon:
+    image: mockoon/cli:latest
+    command: ["--data", "/data/dms-mock.json", "--port", "3001"]
+    ports:
+      - "3001:3001"
+    volumes:
+      - ./mockoon:/data:ro
+
+volumes:
+  orthanc-db:
+  bridgelink-appdata:

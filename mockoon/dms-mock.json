@@ -1,0 +1,49 @@
+{
+  "uuid": "6f1c2a9e-0d1b-4c55-9a3e-dms000000001",
+  "lastMigration": 28,
+  "name": "d.velop DMS mock",
+  "endpointPrefix": "",
+  "latency": 0,
+  "port": 3001,
+  "hostname": "",
+  "routes": [
+    {
+      "uuid": "6f1c2a9e-0d1b-4c55-9a3e-route0000001",
+      "documentation": "Health check for the test environment",
+      "method": "get",
+      "endpoint": "health",
+      "responses": [
+        {
+          "uuid": "6f1c2a9e-0d1b-4c55-9a3e-resp00000001",
+          "body": "{ \"status\": \"UP\" }",
+          "latency": 0,
+          "statusCode": 200,
+          "label": "UP",
+          "headers": [{ "key": "Content-Type", "value": "application/json" }],
+          "bodyType": "INLINE",
+          "filePath": "",
+          "databucketID": "",
+          "sendFileAsBody": false,
+          "rules": [],
+          "rulesOperator": "OR",
+          "disableTemplating": false,
+          "fallbackTo404": false,
+          "default": true
+        }
+      ],
+      "enabled": true,
+      "responseMode": null
+    }
+  ],
+  "rootChildren": [],
+  "proxyMode": false,
+  "proxyHost": "",
+  "proxyRemovePrefix": false,
+  "tlsOptions": { "enabled": false, "type": "CERT", "pfxPath": "", "certPath": "", "keyPath": "", "caPath": "", "passphrase": "" },
+  "cors": true,
+  "headers": [],
+  "proxyReqHeaders": [],
+  "proxyResHeaders": [],
+  "data": [],
+  "folders": []
+}
