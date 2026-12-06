@@ -32,6 +32,10 @@ Everything runs in Docker (`docker compose up -d`):
 | **BridgeLink** 26.9.0 | Integration engine that runs our DICOM listener channel, AE `DMSGATEWAY` | Admin API https://localhost:8443, DICOM port 11112 |
 | **Mockoon** | Mock of the d.velop DMS API ([mockoon/dms-mock.json](mockoon/dms-mock.json)) | http://localhost:3001 |
 
+The DMS mock answers the calls the gateway uses (upload, create document, search) for repository `mock-repository`
+with any API key, and also the typical errors (401, 403, 404, 400). See [docs/dms-api.md](docs/dms-api.md) for the
+API calls and a curl walkthrough.
+
 Orthanc knows our node as modality `gateway` (`DMSGATEWAY` @ `bridgelink:11112`). It is the target for both
 C-STORE (Push) and C-MOVE (Pull).
 
