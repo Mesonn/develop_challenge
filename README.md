@@ -17,21 +17,29 @@ Orthanc (PACS) ─────▶ │ DICOM Listener      ──▶   HTTP Sende
 | Version | Content |
 |---|---|
 | **0.1** | Part A, **Push**: C-ECHO and C-STORE SCP, upload to the DMS, no duplicates |
-| 0.2 (in progress) | Part B, **Pull**: periodic C-ECHO / C-FIND / C-MOVE; **configuration UI** that deploys the pre-built channel to the bundled BridgeLink |
+| **0.2** | Part B, **Pull**: periodic C-ECHO / C-FIND / C-MOVE; **configuration UI** that deploys the pre-built channel to the bundled BridgeLink |
+
+Part C (optional) is not built (see [section 9](#9-what-i-would-do-next)). Part D (operations, no code) is for the interview.
 
 ## 1. Quick start (about 10 minutes)
 
-**Needs:** Docker with Compose v2, Java 17 (`JAVA_HOME`; Maven is not needed, the wrapper `./mvnw` brings it), and
-free ports 8042, 4242, 8443, 11112, 3001, 8080.
+**Needs:** Docker with Compose v2, Java 17 (on the `PATH` or in `JAVA_HOME`; Maven is not needed, the wrapper
+`./mvnw` brings it), and free ports 8042, 4242, 8443, 11112, 3001, 8080. Tested on Linux (x86-64); all three images
+also exist for arm64 (Apple silicon), which is not tested.
 
+**Terminal 1** (the app runs in the foreground and shows its log here):
 ```bash
 git clone https://github.com/Mesonn/develop_challenge.git && cd develop_challenge
-cp .env.example .env              # set BRIDGELINK_PASSWORD (8+ chars, upper case, digit, special char)
+cp .env.example .env              # then set BRIDGELINK_PASSWORD in .env (see below)
 docker compose up -d --build      # Orthanc (PACS), BridgeLink (+ our extension), DMS mock
 docker compose ps                 # wait until bridgelink shows "(healthy)"
-set -a; . ./.env; set +a          # the app needs BRIDGELINK_PASSWORD from .env (terminal 2 from here)
+set -a; . ./.env; set +a          # load .env into this terminal: the app needs BRIDGELINK_PASSWORD
 ./mvnw spring-boot:run            # the gateway app on :8080 (its DMS defaults use the mock)
 ```
+
+`BRIDGELINK_PASSWORD` becomes the password of the bundled BridgeLink. Choose your own; BridgeLink requires at least 8
+characters with an upper-case letter, a digit and a special character. All other values in `.env` already work with
+the local test environment. The commands in the rest of this section go into a **second terminal** in the same folder.
 
 Open **http://localhost:8080** and click **Deploy saved channel**. The app ships the pre-built BridgeLink channel
 and deploys it: it replaces BridgeLink's default password `admin/admin` by yours (first start only), registers our
@@ -79,6 +87,21 @@ ORTHANC@localhost:4242 ... Connection refused` and the next one works again.
 deploy to BridgeLink**; the C-ECHO above now fails (`Error in the network protocol` = association rejected). Set
 `ORTHANC` again and deploy. Invalid input (port `99999`, an AE title longer than 16 characters, a URL with spaces) is
 shown on the page and neither saved nor deployed.
+
+**Stop and reset:** `Ctrl+C` stops the app, `docker compose down` the containers (their data stays). Back to zero
+(test environment only): `docker compose down -v && rm -rf data`. This empties Orthanc, BridgeLink and the app's
+folder (received files, archive registry, saved settings). The next **Deploy** sets up the new BridgeLink again.
+
+**If something goes wrong:**
+
+| You see | Meaning and fix |
+|---|---|
+| `BRIDGELINK_PASSWORD is not set` | the app was started without `.env`: stop it, `set -a; . ./.env; set +a`, start again |
+| `BridgeLink not reachable at https://localhost:8443` | BridgeLink is not up yet: wait for `(healthy)` in `docker compose ps` |
+| `Login ... failed ... Wrong BRIDGELINK_USERNAME or BRIDGELINK_PASSWORD?` | BridgeLink keeps the password of its first deploy: use that one again, or reset with `docker compose down -v` |
+| `Channel deployed but its state is ..., not STARTED` | the DICOM port is taken, or not the one published in `docker-compose.yml` (11112) |
+| C-ECHO from Orthanc: `Error in the network protocol` | the association was rejected: channel not deployed, or `ORTHANC` not among the allowed calling AE titles |
+| Images received, but no `Archived study` line | normal for 60 s (quiet period); after that the app log names the DMS error, the files stay in `data/incoming/` |
 
 ## 2. How it works
 
@@ -186,7 +209,6 @@ Pull (Part B), the first defaults of the UI's pull settings; every variable is o
 | `GATEWAY_PULL_ENABLED` | `false` | pull at all |
 | `GATEWAY_PULL_INTERVAL` | `5m` | time between two rounds (at least `10s`) |
 | `GATEWAY_PULL_PACS_AETITLE`, `_HOST`, `_PORT` | `ORTHANC`, `localhost`, `4242` | the PACS to query |
-| `GATEWAY_AE_TITLE` | `DMSGATEWAY` | our AE title: calling AE and C-MOVE destination (the PACS must know it with host and port) |
 | `GATEWAY_PULL_STUDYDATEFROM`, `_STUDYDATETO` | `2000-01-01`, empty | study date range, `YYYY-MM-DD`, empty = open (the test data is from 2000-01-01) |
 | `GATEWAY_PULL_MODALITIES` | empty = all | e.g. `CT,DX` (one C-FIND per modality) |
 
@@ -205,7 +227,7 @@ First defaults of the channel settings, and the settings of `scripts/setup-bridg
 | Variable | Default | Meaning |
 |---|---|---|
 | `GATEWAY_ALLOWED_AE_TITLES` | `ORTHANC` | comma-separated calling AE titles that may send to us |
-| `GATEWAY_AE_TITLE`, `GATEWAY_DICOM_PORT` | `DMSGATEWAY`, `11112` | our AE title and DICOM port |
+| `GATEWAY_AE_TITLE`, `GATEWAY_DICOM_PORT` | `DMSGATEWAY`, `11112` | our AE title and DICOM port. The pull uses the same AE title as calling AE and C-MOVE destination (the PACS must know it with host and port) |
 | `GATEWAY_INGEST_URL` | `http://host.docker.internal:8080/api/instances` | where the channel sends each image |
 
 ## 6. Test environment
@@ -223,8 +245,11 @@ The DMS mock answers the calls the gateway uses (chunk upload, create document, 
 [docs/dms-api.md](docs/dms-api.md) for the API calls and a curl walkthrough. What the mock received:
 `docker compose logs mockoon` (one JSON line per request).
 
-Notes on the data: the anonymization sets every Study Date to `20000101` and leaves the Accession Number empty
-(so that property is left out).
+Orthanc is configured in [docker-compose.yml](docker-compose.yml): it knows our node as modality `gateway`
+(`DMSGATEWAY` at `bridgelink:11112`, the target of C-STORE and C-MOVE) and answers C-ECHO, C-FIND and C-MOVE from
+any calling AE. The test data is a public, anonymized subset of LIDC-IDRI: patient 0001 with a CT study (133
+instances) and an X-ray study (DX, 2), patient 0002 with an X-ray study (DX, 1). The anonymization sets every Study
+Date to `20000101` and leaves the Accession Number empty (so that property is left out).
 
 **Unit tests:** `./mvnw test` (88 tests, no Docker needed). They cover ingest, the quiet period, packing, every header
 and byte of the DMS calls (`MockRestServiceServer`), the "delete only after 201" rule, the duplicate checks
@@ -257,9 +282,23 @@ configuration UI with the deploy button (D12).
 - **One gateway per data folder** (H2 is a local file). Several instances would share a PostgreSQL registry.
 - **The DMS's reaction to a duplicate `uniqueTag`** could not be tested (the mock accepts everything).
 - **The pull date range is absolute.** Every round queries the whole range; in production set a recent start date
-  (a relative window like "last 7 days" is not built). C-GET (Part C) is not built either.
+  (a relative window like "last 7 days" is not built).
 
-## 9. AI-assisted development
+## 9. What I would do next
+
+- **Part C (optional, not built):** Storage Commitment as SCP. The gateway knows the exact moment a study is safe
+  (the DMS's 201), so it could confirm it to the PACS, which may then delete its copy. C-GET would be the other
+  option (images on the same association, easier through firewalls).
+- **Operations:** health and metrics endpoints (Spring Actuator): studies waiting, failed uploads, age of the oldest
+  file in `data/incoming/`, last pull round; an alert when a study stays too long.
+- **Security:** login (the customer's SSO) and CSRF protection for the page, a shared secret on the ingest, DICOM TLS.
+- **Pull:** a relative date window ("last 7 days") instead of the absolute range; limits for very large PACS.
+- **No duplicates, last gap:** write a "pending" row before the upload and, after a crash, adopt the document the DMS
+  already has instead of uploading again ([D10](DECISIONS.md#d10-no-duplicates--a-registry-of-archived-instances-keyed-by-sop-instance-uid)).
+- **Real DMS:** check the reaction to a repeated `uniqueTag` and the maximum chunk size against the d.velop test
+  system; for many customers, an own mapping source that each admin maps to their repository (D6).
+
+## 10. AI-assisted development
 
 This project was built with Claude Code as a pair programmer. Every step was tested against the real containers,
 including negative tests, before it was committed. The mistakes found that way are listed in
