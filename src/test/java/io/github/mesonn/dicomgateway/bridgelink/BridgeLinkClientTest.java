@@ -103,6 +103,24 @@ class BridgeLinkClientTest {
     }
 
     @Test
+    void aPasswordThatBreaksBridgeLinksPolicyIsReportedWithItsRules() {
+        String weak = "choose-a-strong-password"; // the placeholder in .env.example
+        login(weak, HttpStatus.UNAUTHORIZED, "FAIL", "first");
+        login("admin", HttpStatus.OK, "SUCCESS_GRACE_PERIOD", "grace");
+        bridgeLink.expect(requestTo(API + "/users/1/password"))
+                .andExpect(method(HttpMethod.PUT))
+                .andRespond(withSuccess("<list><string>Password must contain 1 uppercase letter(s)</string>"
+                        + "<string>Password must contain 1 special character(s)</string></list>", MediaType.APPLICATION_XML));
+
+        assertThatThrownBy(() -> client(weak).deploy(CHANNEL))
+                .isInstanceOf(BridgeLinkException.class)
+                .hasMessageContaining("rejected BRIDGELINK_PASSWORD as its new password: Password must contain 1 "
+                        + "uppercase letter(s); Password must contain 1 special character(s).")
+                .hasMessageNotContaining(weak);
+        bridgeLink.verify();
+    }
+
+    @Test
     void wrongPasswordIsReportedWithAHintButNotPrinted() {
         login(PASSWORD, HttpStatus.UNAUTHORIZED, "FAIL", "first");
         login("admin", HttpStatus.UNAUTHORIZED, "FAIL", "second");

@@ -33,6 +33,7 @@ public class BridgeLinkClient {
 
     private static final Logger log = LoggerFactory.getLogger(BridgeLinkClient.class);
     private static final Pattern LOGIN_STATUS = Pattern.compile("<status>([A-Z_]+)</status>");
+    private static final Pattern LIST_ENTRY = Pattern.compile("<string>([^<]*)</string>");
     private static final Pattern STATE = Pattern.compile("\"state\"\\s*:\\s*\"([A-Z_]+)\"");
     private static final String EXTENSION = "<properties><property name=\"dicomConfigurationClass\">"
             + "io.github.mesonn.bridgelink.AllowedCallingAeDicomConfiguration</property></properties>";
@@ -91,11 +92,7 @@ public class BridgeLinkClient {
             Login firstStart = login("admin", "admin");
             if ("SUCCESS_GRACE_PERIOD".equals(firstStart.status())) {
                 // Brand-new BridgeLink: admin/admin may only be used to set a new password.
-                expect(204, "replace the default password", http.put()
-                        .uri("/users/1/password")
-                        .header(HttpHeaders.COOKIE, firstStart.session())
-                        .contentType(MediaType.TEXT_PLAIN)
-                        .body(properties.password()));
+                replaceDefaultPassword(firstStart.session());
                 log.info("BridgeLink: default password admin/admin replaced by BRIDGELINK_PASSWORD");
                 login = login(properties.username(), properties.password());
             }
@@ -111,6 +108,31 @@ public class BridgeLinkClient {
     }
 
     private record Login(String status, String session) {
+    }
+
+    /**
+     * A password that breaks BridgeLink's policy is answered with 200 (not an error) and the broken rules as a list,
+     * e.g. "Password must contain 1 uppercase letter(s)". The list never contains the password itself.
+     */
+    private void replaceDefaultPassword(String session) {
+        String rejected = http.put().uri("/users/1/password")
+                .header(HttpHeaders.COOKIE, session)
+                .contentType(MediaType.TEXT_PLAIN)
+                .accept(MediaType.APPLICATION_XML)
+                .body(properties.password())
+                .exchange((request, response) -> {
+                    int status = response.getStatusCode().value();
+                    if (status == 204) {
+                        return "";
+                    }
+                    List<String> rules = LIST_ENTRY.matcher(body(response.getBody().readAllBytes())).results()
+                            .map(match -> match.group(1)).toList();
+                    return rules.isEmpty() ? "HTTP " + status : String.join("; ", rules);
+                });
+        if (!rejected.isEmpty()) {
+            throw new BridgeLinkException("BridgeLink rejected BRIDGELINK_PASSWORD as its new password: " + rejected
+                    + ". Choose another one in .env and start the app again.");
+        }
     }
 
     /** BridgeLink answers a wrong password with 401 and the reason in the body, so the body is read in any case. */

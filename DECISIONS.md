@@ -51,7 +51,10 @@ Format: decision, alternatives considered, reason.
 ## D5: BridgeLink admin password
 
 - **Decision:** BridgeLink refuses the default `admin/admin` (password policy). The app logs in with `BRIDGELINK_PASSWORD`
-  from `.env`. On a fresh instance it logs in once with the default and sets the configured password.
+  from `.env`. On a fresh instance it logs in once with the default and sets the configured password. A password
+  that breaks the policy is answered with **200** (not an error) and the broken rules as a list
+  (`Password must contain 1 uppercase letter(s)`); the app and the script show that list. Measured: `-` and `.` do
+  not count as special characters, `! # @ _` do; a lower-case letter is required too.
 - **Reason:** Fully automatic setup, no default password in use, nothing secret in the repo.
 
 ## D6: How the DMS API is used (and mocked)
@@ -287,5 +290,10 @@ Mistakes in AI-generated code that were caught by testing each step against the 
     the tests. Found with a headless Firefox screenshot. Fix: label text and hint in one grid cell.
 15. **The page showed the absolute path of the settings file**, which contains the local user name and would have
     gone into the public screenshot in the README. Fix: the path as configured (`data/settings.properties`).
+16. **The README's password rule was incomplete, and the error useless.** The fresh-clone test with the unchanged
+    `.env.example` placeholder gave `step 'replace the default password' failed: HTTP 200, expected 204`. BridgeLink
+    answers a rejected password with 200 and its rules; it also requires a lower-case letter and does not count `-`
+    as special (measured with deliberately short passwords, so nothing was changed). Fix: the deploy and the script
+    show BridgeLink's rules; README and `.env.example` give the real policy.
 
 Lesson: an AI-generated change only counts as done after a test against the real system, including a negative test.

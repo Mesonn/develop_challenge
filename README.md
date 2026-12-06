@@ -38,7 +38,8 @@ set -a; . ./.env; set +a          # load .env into this terminal: the app needs 
 ```
 
 `BRIDGELINK_PASSWORD` becomes the password of the bundled BridgeLink. Choose your own; BridgeLink requires at least 8
-characters with an upper-case letter, a digit and a special character. All other values in `.env` already work with
+characters with a lower-case and an upper-case letter, a digit and a special character such as `!`, `#`, `@` or `_`
+(`-` and `.` do not count). If it does not, the deploy says which rule is broken. All other values in `.env` already work with
 the local test environment. The commands in the rest of this section go into a **second terminal** in the same folder.
 
 Open **http://localhost:8080** and click **Deploy saved channel**. The app ships the pre-built BridgeLink channel
@@ -251,11 +252,13 @@ any calling AE. The test data is a public, anonymized subset of LIDC-IDRI: patie
 instances) and an X-ray study (DX, 2), patient 0002 with an X-ray study (DX, 1). The anonymization sets every Study
 Date to `20000101` and leaves the Accession Number empty (so that property is left out).
 
-**Unit tests:** `./mvnw test` (88 tests, no Docker needed). They cover ingest, the quiet period, packing, every header
+**Unit tests:** `./mvnw test` (89 tests, no Docker needed; one reads a real LIDC file and is skipped until the test
+data is downloaded). They cover ingest, the quiet period, packing, every header
 and byte of the DMS calls (`MockRestServiceServer`), the "delete only after 201" rule, the duplicate checks
 (registry against a real in-memory H2), the pull decisions, and the DICOM queries against a fake PACS (a real dcm4che
 SCP on a local port: query level, date range, modality filter, move destination, rejected association), every call of
-the BridgeLink deploy (first-start password change, wrong password, channel not started), and the settings page
+the BridgeLink deploy (first-start password change, password rejected by BridgeLink's policy, wrong password, channel
+not started), and the settings page
 (save, deploy, invalid input).
 
 ## 7. Design decisions

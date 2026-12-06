@@ -51,8 +51,15 @@ status=$(login "$USERNAME" "$PASSWORD")
 if [ "$status" != "SUCCESS" ]; then
     # A brand-new BridgeLink only accepts admin/admin, and only to change the password ("grace period").
     if [ "$(login admin admin)" = "SUCCESS_GRACE_PERIOD" ]; then
-        expect 204 "replace the default password" -X PUT -H 'Content-Type: text/plain' \
-            --data-binary "$PASSWORD" "$BL/users/1/password"
+        # A password that breaks BridgeLink's policy is answered with 200 and the broken rules as a list.
+        answer=$(bl -X PUT -H 'Content-Type: text/plain' --data-binary "$PASSWORD" "$BL/users/1/password" -w '\n%{http_code}')
+        code=$(printf '%s\n' "$answer" | tail -n 1)
+        if [ "$code" != 204 ]; then
+            rules=$(printf '%s' "$answer" | grep -o '<string>[^<]*</string>' | sed -E 's/<\/?string>//g' | paste -s -d ';' - | sed 's/;/; /g' || true)
+            echo "FAILED: BridgeLink rejected BRIDGELINK_PASSWORD as its new password: ${rules:-HTTP $code}" >&2
+            exit 1
+        fi
+        echo "ok: replace the default password"
         status=$(login "$USERNAME" "$PASSWORD")
     fi
 fi
