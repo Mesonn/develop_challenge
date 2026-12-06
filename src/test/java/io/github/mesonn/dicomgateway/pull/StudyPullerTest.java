@@ -18,8 +18,11 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Set;
 
+import io.github.mesonn.dicomgateway.config.ChannelProperties;
 import io.github.mesonn.dicomgateway.config.PullProperties;
 import io.github.mesonn.dicomgateway.registry.ArchiveRegistry;
+import io.github.mesonn.dicomgateway.settings.GatewaySettings;
+import io.github.mesonn.dicomgateway.settings.GatewaySettingsStore;
 import io.github.mesonn.dicomgateway.study.StudyCompletionTracker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,8 +45,13 @@ class StudyPullerTest {
         when(pacs.move(any(), anyString())).thenReturn(ALL_SENT);
     }
 
+    static final ChannelProperties CHANNEL = new ChannelProperties("DMSGATEWAY", 11112, List.of("ORTHANC"),
+            "http://host.docker.internal:8080/api/instances");
+
     StudyPuller puller(PullProperties settings) {
-        return new StudyPuller(pacs, registry, tracker, clock, settings);
+        GatewaySettingsStore store = mock(GatewaySettingsStore.class);
+        when(store.current()).thenReturn(new GatewaySettings(CHANNEL, settings));
+        return new StudyPuller(pacs, registry, tracker, clock, store);
     }
 
     static PullProperties settings(boolean enabled) {
@@ -142,5 +150,17 @@ class StudyPullerTest {
         puller.pullWhenDue();                 // 5 minutes after the first round
 
         verify(pacs, times(2)).echo(ENABLED);
+    }
+
+    @Test
+    void pullNowStartsOneRoundEvenWhenSwitchedOffOrNotDue() {
+        PullProperties off = settings(false);
+        StudyPuller puller = puller(off);
+
+        puller.pullSoon();
+        puller.pullWhenDue();   // runs although switched off
+        puller.pullWhenDue();   // only once
+
+        verify(pacs, times(1)).echo(off);
     }
 }

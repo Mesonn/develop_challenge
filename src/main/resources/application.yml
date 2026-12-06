@@ -20,6 +20,11 @@ spring:
 
 server:
   port: 8080
+  servlet:
+    session:
+      # The UI's messages after a redirect live in the session. Without this, Tomcat puts the session ID into the
+      # redirect URL ("/;jsessionid=..."), which Spring answers with 404, on the first click of every browser.
+      tracking-modes: cookie
 
 gateway:
   storage:
@@ -32,6 +37,22 @@ gateway:
     quiet-period: 60s
     # How often the gateway looks for complete studies.
     check-interval: 5s
+  # Defaults for the settings in the UI (http://localhost:8080). Once saved there, data/settings.properties wins
+  # over everything below (delete it to go back). Same variable names as scripts/setup-bridgelink.sh.
+  channel:
+    # The pre-built BridgeLink channel (bridgelink/channel/dicom-gateway-listener.xml): our DICOM node.
+    ae-title: ${GATEWAY_AE_TITLE:DMSGATEWAY}
+    dicom-port: ${GATEWAY_DICOM_PORT:11112}
+    allowed-ae-titles: ${GATEWAY_ALLOWED_AE_TITLES:ORTHANC}
+    # This app as seen from the BridgeLink container.
+    ingest-url: ${GATEWAY_INGEST_URL:http://host.docker.internal:8080/api/instances}
+  bridgelink:
+    # Admin API of the bundled BridgeLink, used by the "Deploy" button. Only from the environment (.env).
+    url: ${BRIDGELINK_URL:https://localhost:8443}
+    username: ${BRIDGELINK_USERNAME:admin}
+    password: ${BRIDGELINK_PASSWORD:}
+    # The bundled BridgeLink has a self-signed certificate (like curl -k). false for a real certificate.
+    trust-self-signed-certificate: true
   pull:
     # Part B: ask the PACS for studies (C-FIND) and have new ones sent to us (C-MOVE). Off by default.
     # Environment variables: GATEWAY_PULL_ENABLED=true, GATEWAY_PULL_INTERVAL=1m, GATEWAY_PULL_MODALITIES=CT,DX ...
@@ -42,7 +63,7 @@ gateway:
       host: localhost
       port: 4242
     # Our AE title: calling AE of the queries and C-MOVE destination (= the BridgeLink listener from Part A).
-    ae-title: ${GATEWAY_AE_TITLE:DMSGATEWAY}
+    ae-title: ${gateway.channel.ae-title}
     # Study date range (YYYY-MM-DD, empty = open). The anonymized LIDC test data all have the study date 2000-01-01.
     # Every round asks for the whole range: in production use a recent start date.
     study-date-from: 2000-01-01

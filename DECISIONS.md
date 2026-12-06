@@ -210,6 +210,42 @@ Format: decision, alternatives considered, reason.
   before start date → the app does not start. Tests use a fake PACS (a real dcm4che SCP on a local port); breaking
   the move destination or the date filter makes them fail.
 
+## D12: Configuration UI = the app deploys the channel it ships; settings in a properties file
+
+- **The requirement:** "an application that contains a pre-built BridgeLink scenario, which can be configured via
+  its UI and deployed onto a BridgeLink shipped with it". So: the channel XML is **inside the jar** (Maven copies
+  `bridgelink/channel/*.xml`; one file, also used by the script), the page at `/` edits its values, and **Deploy**
+  sends it to the bundled BridgeLink (docker compose).
+- **Deploy = the setup script in Java**
+  ([BridgeLinkClient](src/main/java/io/github/mesonn/dicomgateway/bridgelink/BridgeLinkClient.java)): login (on a
+  brand-new BridgeLink: admin/admin → our password), register the whitelist extension, set the allowed AEs in the
+  configuration map, import the filled template (`override=true`, fixed channel ID → replaces, never duplicates),
+  deploy, check `STARTED`. Every step checks its HTTP status and fails with the step's name and a hint. The script
+  stays as the by-hand and debugging path; both use the same calls.
+- **UI technology:** Thymeleaf, plain HTML forms, no JavaScript (post/redirect/get, so a reload never re-submits).
+  Enough for an admin page, nothing to build, and it ships in the same jar.
+- **Where settings live:** `data/settings.properties`, written by the UI (temp file + atomic rename). Once saved, it
+  wins over environment variables and application.yml, which only give the first defaults; delete it to go back.
+  Rejected: (a) environment-variables-win, which makes the UI lie after a restart; (b) a database table, which
+  cannot be read or fixed by hand; (c) JSON via Jackson, which would serialize the validation helpers. The file is
+  read with **Spring's own binder and validator**, so the UI, the file and the startup accept exactly the same values
+  (port range, AE title rules, date order, URL). A key missing in a hand-edited file keeps its default; an invalid
+  file stops the start with the problems listed.
+- **One AE title:** the page has one field "our AE title"; it is the listener's AE and the C-MOVE destination, so
+  they cannot drift apart.
+- **Pull settings apply at once** (the puller reads them every 5 s), channel settings with "Save and deploy".
+  "Pull now" runs one round even when the periodic pull is off; "Test PACS" sends a C-ECHO.
+- **Secrets stay out of the UI:** the BridgeLink password comes only from the environment, is never shown, saved or
+  logged (`BridgeLinkProperties.toString()` masks it; a test checks that a wrong password does not appear in the error).
+- **TLS:** BridgeLink creates a self-signed certificate for `CN=mirth-connect`. The client accepts it like `curl -k`,
+  only with `gateway.bridgelink.trust-self-signed-certificate=true` (default for the bundled instance).
+- **Measured:** BridgeLink volume deleted → one click on Deploy → password replaced, channel `STARTED` in 2.3 s;
+  Orthanc's C-ECHO 500 before, 200 after. Allowed AEs `OTHER_PACS` + deploy → Orthanc rejected; `ORTHANC` + deploy →
+  accepted. Invalid input → problems on the page, nothing saved or deployed. BridgeLink stopped → "not reachable ...
+  Is it up and healthy?". Wrong password (second instance) → "Wrong BRIDGELINK_USERNAME or BRIDGELINK_PASSWORD?",
+  password 0 times in the log. App restart → "Settings from data/settings.properties". BridgeLink restart → channel
+  running again by itself.
+
 ## Where I corrected the AI
 
 Mistakes in AI-generated code that were caught by testing each step against the real containers:
@@ -244,5 +280,12 @@ Mistakes in AI-generated code that were caught by testing each step against the 
 12. **The same `.env.example` trap a second time.** The first draft of the pull variables had a note after `=`
     (`GATEWAY_PULL_MODALITIES=   (empty = all; e.g. CT,DX)`), which breaks `source .env` once uncommented (see 3).
     Caught before the commit by sourcing the uncommented file. Fix: the note is on its own comment line.
+13. **The first click on any button of the page ended in a 404.** All tests were green (MockMvc has no Tomcat). The
+    end-to-end test with curl following the redirect showed it: Tomcat put the new session ID into the redirect URL
+    (`/;jsessionid=...`), which Spring answers with 404. Fix: `server.servlet.session.tracking-modes: cookie`.
+14. **The generated page layout was broken** (every field with a hint wrapped into a narrow second row), invisible to
+    the tests. Found with a headless Firefox screenshot. Fix: label text and hint in one grid cell.
+15. **The page showed the absolute path of the settings file**, which contains the local user name and would have
+    gone into the public screenshot in the README. Fix: the path as configured (`data/settings.properties`).
 
 Lesson: an AI-generated change only counts as done after a test against the real system, including a negative test.

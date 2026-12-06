@@ -17,7 +17,7 @@ Orthanc (PACS) ─────▶ │ DICOM Listener      ──▶   HTTP Sende
 | Version | Content |
 |---|---|
 | **0.1** | Part A, **Push**: C-ECHO and C-STORE SCP, upload to the DMS, no duplicates |
-| 0.2 (in progress) | Part B, **Pull**: periodic C-ECHO / C-FIND / C-MOVE (done), configuration UI with BridgeLink deploy (next) |
+| 0.2 (in progress) | Part B, **Pull**: periodic C-ECHO / C-FIND / C-MOVE; **configuration UI** that deploys the pre-built channel to the bundled BridgeLink |
 
 ## 1. Quick start (about 10 minutes)
 
@@ -29,11 +29,18 @@ git clone https://github.com/Mesonn/develop_challenge.git && cd develop_challeng
 cp .env.example .env              # set BRIDGELINK_PASSWORD (8+ chars, upper case, digit, special char)
 docker compose up -d --build      # Orthanc (PACS), BridgeLink (+ our extension), DMS mock
 docker compose ps                 # wait until bridgelink shows "(healthy)"
-./scripts/setup-bridgelink.sh     # new password, extension, allowed AEs, import + deploy the channel
-./mvnw spring-boot:run            # the gateway app on :8080 (terminal 2; its defaults use the DMS mock)
+set -a; . ./.env; set +a          # the app needs BRIDGELINK_PASSWORD from .env (terminal 2 from here)
+./mvnw spring-boot:run            # the gateway app on :8080 (its DMS defaults use the mock)
 ```
 
-`setup-bridgelink.sh` prints `ok: ...` per step and ends with `channel state: STARTED`. It can be run again at any time.
+Open **http://localhost:8080** and click **Deploy saved channel**. The app ships the pre-built BridgeLink channel
+and deploys it: it replaces BridgeLink's default password `admin/admin` by yours (first start only), registers our
+calling-AE whitelist extension, sets the allowed senders, imports the channel with your AE title, port and ingest URL,
+deploys it and checks that it runs. The page then shows `Deploy: Channel STARTED: AE DMSGATEWAY on port 11112, ...`
+(about 2 s). Deploying again is safe; BridgeLink starts the channel by itself after a restart. The same without the
+UI: `./scripts/setup-bridgelink.sh` (identical calls, prints `ok: ...` per step).
+
+![Configuration page](docs/settings-page.png)
 
 **Test data** (public, anonymized [LIDC-IDRI](https://www.cancerimagingarchive.net/collection/lidc-idri/), ~90 MB):
 ```bash
@@ -56,11 +63,9 @@ Archived study 1.3.6...630178 as DMS document D152409026 (133 instances)
 and `data/incoming/` is empty again. **Send the same study again:** 133 × `Skipped Instance[...]: already in the DMS`,
 no call to the DMS.
 
-**Pull (Part B):** stop the app (Ctrl+C) and start it with pull switched on, every minute:
-```bash
-GATEWAY_PULL_ENABLED=true GATEWAY_PULL_INTERVAL=1m ./mvnw spring-boot:run
-```
-Each round logs one summary line. Studies you already sent above are skipped; the others are fetched:
+**Pull (Part B):** on the page, tick **Pull enabled**, set the interval to `1m` and click **Save** (or click **Pull
+now** for one round, also when pull is off). **Test PACS (C-ECHO)** checks the connection first. Each round logs one
+summary line, and the page shows the last one. Studies you already sent above are skipped; the others are fetched:
 ```
 Pull: C-MOVE study 1.3.6...335511 (2 instances in the PACS, 0 already archived) to DMSGATEWAY
 Pull from ORTHANC@localhost:4242: 3 studies found, 1 moved, 2 already archived, 0 in progress, 0 failed
@@ -70,9 +75,10 @@ archived` and causes no DMS call. A study whose images are still waiting for the
 `in progress`. With Orthanc stopped (`docker compose stop orthanc`) a round logs `No association with
 ORTHANC@localhost:4242 ... Connection refused` and the next one works again.
 
-**Negative test (AE whitelist):** `GATEWAY_ALLOWED_AE_TITLES=OTHER_PACS ./scripts/setup-bridgelink.sh`, then the
-C-ECHO above fails (`Error in the network protocol` = association rejected). Run the script without the variable to
-allow `ORTHANC` again.
+**Negative test (AE whitelist):** on the page set the allowed calling AE titles to `OTHER_PACS` and click **Save and
+deploy to BridgeLink**; the C-ECHO above now fails (`Error in the network protocol` = association rejected). Set
+`ORTHANC` again and deploy. Invalid input (port `99999`, an AE title longer than 16 characters, a URL with spaces) is
+shown on the page and neither saved nor deployed.
 
 ## 2. How it works
 
@@ -100,6 +106,13 @@ images to the BridgeLink listener, so they take exactly steps 1 to 5. A study is
 at least as many of its instances as the PACS reports (*Number of Study Related Instances*), or if its images are still
 waiting for the quiet period. If the PACS has more (late images), the study is fetched again and only the new images
 are archived, as a supplement document. Details: [DECISIONS.md, D11](DECISIONS.md#d11-pull--c-move-to-our-own-ae-already-archived-decided-by-instance-counts).
+
+**Configuration UI and deploy (the pre-built BridgeLink scenario).** The channel ships inside the app: Maven copies
+[bridgelink/channel/dicom-gateway-listener.xml](bridgelink/channel/dicom-gateway-listener.xml) into the jar. The
+deploy button fills in the settings from the page and sends everything to BridgeLink's REST API
+([BridgeLinkClient](src/main/java/io/github/mesonn/dicomgateway/bridgelink/BridgeLinkClient.java)): the same calls as
+`scripts/setup-bridgelink.sh`, which stays as the by-hand way. Details:
+[DECISIONS.md, D12](DECISIONS.md#d12-configuration-ui--the-app-deploys-the-channel-it-ships-settings-in-a-properties-file).
 
 DMS properties (empty values are left out; all keys are configurable):
 
@@ -147,9 +160,15 @@ Details and the one known gap: [DECISIONS.md, D10](DECISIONS.md#d10-no-duplicate
 
 ## 5. Configuration
 
-The app reads environment variables (defaults in [application.yml](src/main/resources/application.yml)). The defaults
-work with the DMS mock. To use your `.env` in a terminal: `set -a; . ./.env; set +a` (on Ubuntu: `source env.sh`,
-which also switches to Java 17).
+**In the UI** (http://localhost:8080): the channel (our AE title, DICOM port, allowed calling AE titles, ingest URL)
+and the pull. **Save** writes them to `data/settings.properties` (keys as in application.yml, readable and editable);
+from then on that file wins over the environment variables below, which only give the first defaults. Delete the file
+to go back to them. Pull settings apply in the next round, channel settings with **Save and deploy**. The values are
+checked with the same rules as at startup.
+
+**Environment variables** (defaults in [application.yml](src/main/resources/application.yml)) for everything else,
+and the first defaults of the UI settings. The defaults work with the DMS mock. To use your `.env` in a terminal:
+`set -a; . ./.env; set +a` (on Ubuntu: `source env.sh`, which also switches to Java 17).
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -160,7 +179,7 @@ which also switches to Java 17).
 | `GATEWAY_DATA_DIR` | `./data` | received files and the registry (H2 needs `./` or an absolute path) |
 | `GATEWAY_STUDY_QUIETPERIOD` | `60s` | a study is complete after this long without a new image (`10s` for quick tests) |
 
-Pull (Part B); every variable is optional:
+Pull (Part B), the first defaults of the UI's pull settings; every variable is optional:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -174,11 +193,17 @@ Pull (Part B); every variable is optional:
 Invalid values (end before start, AE title longer than 16 characters, `ct` instead of `CT`) stop the start with a
 message naming the setting.
 
-For `scripts/setup-bridgelink.sh`:
+BridgeLink admin API, used by the deploy button and the script (only from the environment, never shown or saved):
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `BRIDGELINK_URL`, `BRIDGELINK_USERNAME`, `BRIDGELINK_PASSWORD` | `https://localhost:8443`, `admin`, (required) | BridgeLink admin API; on a new BridgeLink the default `admin/admin` is replaced by your password |
+| `BRIDGELINK_URL`, `BRIDGELINK_USERNAME` | `https://localhost:8443`, `admin` | admin API; its self-signed certificate is accepted (`GATEWAY_BRIDGELINK_TRUSTSELFSIGNEDCERTIFICATE=false` for a real one) |
+| `BRIDGELINK_PASSWORD` | (required for deploy) | on a new BridgeLink the default `admin/admin` is replaced by it |
+
+First defaults of the channel settings, and the settings of `scripts/setup-bridgelink.sh`:
+
+| Variable | Default | Meaning |
+|---|---|---|
 | `GATEWAY_ALLOWED_AE_TITLES` | `ORTHANC` | comma-separated calling AE titles that may send to us |
 | `GATEWAY_AE_TITLE`, `GATEWAY_DICOM_PORT` | `DMSGATEWAY`, `11112` | our AE title and DICOM port |
 | `GATEWAY_INGEST_URL` | `http://host.docker.internal:8080/api/instances` | where the channel sends each image |
@@ -201,23 +226,30 @@ The DMS mock answers the calls the gateway uses (chunk upload, create document, 
 Notes on the data: the anonymization sets every Study Date to `20000101` and leaves the Accession Number empty
 (so that property is left out).
 
-**Unit tests:** `./mvnw test` (68 tests, no Docker needed). They cover ingest, the quiet period, packing, every header
+**Unit tests:** `./mvnw test` (88 tests, no Docker needed). They cover ingest, the quiet period, packing, every header
 and byte of the DMS calls (`MockRestServiceServer`), the "delete only after 201" rule, the duplicate checks
 (registry against a real in-memory H2), the pull decisions, and the DICOM queries against a fake PACS (a real dcm4che
-SCP on a local port: query level, date range, modality filter, move destination, rejected association).
+SCP on a local port: query level, date range, modality filter, move destination, rejected association), every call of
+the BridgeLink deploy (first-start password change, wrong password, channel not started), and the settings page
+(save, deploy, invalid input).
 
 ## 7. Design decisions
 
 All decisions with reasons and rejected alternatives are in [DECISIONS.md](DECISIONS.md): why BridgeLink forwards over
 HTTP (D3), the AE whitelist as an extension (D4), how the DMS API is used (D6), "disk first, then answer" (D7),
-the document unit (D8), "all or nothing" uploads (D9), duplicate prevention (D10) and the pull (D11).
+the document unit (D8), "all or nothing" uploads (D9), duplicate prevention (D10), the pull (D11) and the
+configuration UI with the deploy button (D12).
 
 ## 8. Known limitations
 
 - **Crash in the milliseconds between the DMS's 201 and the registry write** → the study is uploaded again after the
   restart. A fix is designed (D10).
-- **The ingest endpoint has no authentication.** It is meant for BridgeLink on the same host; in production, bind it
-  to the internal network or add a shared secret.
+- **The ingest endpoint and the configuration page have no authentication** (and the page no CSRF protection). They
+  are meant for BridgeLink and an admin on the same host; in production: bind to the internal network, add a login
+  (Spring Security / the customer's SSO) and a shared secret for the ingest.
+- **BridgeLink's self-signed certificate is accepted** (like `curl -k`), fine for the bundled local instance; a real
+  certificate: `GATEWAY_BRIDGELINK_TRUSTSELFSIGNEDCERTIFICATE=false`. The deploy replaces BridgeLink's whole
+  configuration map, which assumes BridgeLink is dedicated to the gateway.
 - **Rejected associations are not logged on our side** (the sender sees the reject). An audit log line would help
   operations.
 - **Throughput ~3 images/s through BridgeLink**, because it stores every message in its embedded Derby database.

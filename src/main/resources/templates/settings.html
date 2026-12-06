@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="utf-8">
+  <title>DICOM → d.velop DMS Gateway</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+    h1 { font-size: 1.4rem; }
+    fieldset { border: 1px solid #ccc; border-radius: 6px; margin: 1rem 0; padding: 0.8rem 1rem; }
+    legend { font-weight: 600; padding: 0 0.3rem; }
+    label { display: grid; grid-template-columns: 15rem 1fr; align-items: center; gap: 0.5rem; margin: 0.4rem 0; }
+    label small, p.hint { color: #666; }
+    label small { display: block; }
+    input[type=checkbox] { justify-self: start; }
+    input[type=text], input[type=number], input[type=date] { padding: 0.3rem; font: inherit; }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin: 0.5rem 0; }
+    button { padding: 0.4rem 0.9rem; font: inherit; cursor: pointer; }
+    .msg { padding: 0.5rem 0.8rem; border-radius: 6px; margin: 0.4rem 0; }
+    .ok { background: #e6f4ea; border: 1px solid #9ccfaa; }
+    .err { background: #fdecea; border: 1px solid #f1aeb5; }
+    table { border-collapse: collapse; } td { padding: 0.15rem 0.8rem 0.15rem 0; vertical-align: top; }
+  </style>
+</head>
+<body>
+<h1>DICOM → d.velop DMS Gateway</h1>
+
+<div th:each="message : ${info}" class="msg ok" th:text="${message}">saved</div>
+<div th:each="message : ${errors}" class="msg err" th:text="${message}">error</div>
+
+<form method="post" action="/settings">
+  <fieldset>
+    <legend>DICOM node (pre-built BridgeLink channel)</legend>
+    <label>Our AE title
+      <input type="text" name="gateway.channel.ae-title" maxlength="16" required
+             th:value="${values['gateway.channel.ae-title']}"></label>
+    <label>DICOM port
+      <input type="number" name="gateway.channel.dicom-port" min="1" max="65535" required
+             th:value="${values['gateway.channel.dicom-port']}"></label>
+    <label><span>Allowed calling AE titles <small>comma-separated; all others are rejected</small></span>
+      <input type="text" name="gateway.channel.allowed-ae-titles" required
+             th:value="${values['gateway.channel.allowed-ae-titles']}"></label>
+    <label><span>Ingest URL <small>this app, as seen from the BridgeLink container</small></span>
+      <input type="text" name="gateway.channel.ingest-url" required
+             th:value="${values['gateway.channel.ingest-url']}"></label>
+    <p class="hint">BridgeLink: <span th:text="${bridgeLinkUrl}">https://localhost:8443</span>
+      (admin login from the environment, never shown here)</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Pull from the PACS (C-ECHO, C-FIND, C-MOVE to our AE title)</legend>
+    <label>Pull enabled
+      <input type="checkbox" name="gateway.pull.enabled" value="true"
+             th:checked="${values['gateway.pull.enabled'] == 'true'}"></label>
+    <label><span>Interval <small>e.g. 1m, 5m, 1h</small></span>
+      <input type="text" name="gateway.pull.interval" required th:value="${values['gateway.pull.interval']}"></label>
+    <label>PACS AE title
+      <input type="text" name="gateway.pull.pacs.ae-title" maxlength="16" required
+             th:value="${values['gateway.pull.pacs.ae-title']}"></label>
+    <label>PACS host
+      <input type="text" name="gateway.pull.pacs.host" required th:value="${values['gateway.pull.pacs.host']}"></label>
+    <label>PACS port
+      <input type="number" name="gateway.pull.pacs.port" min="1" max="65535" required
+             th:value="${values['gateway.pull.pacs.port']}"></label>
+    <label><span>Study date from <small>empty = no limit</small></span>
+      <input type="date" name="gateway.pull.study-date-from" th:value="${values['gateway.pull.study-date-from']}"></label>
+    <label><span>Study date to <small>empty = no limit</small></span>
+      <input type="date" name="gateway.pull.study-date-to" th:value="${values['gateway.pull.study-date-to']}"></label>
+    <label><span>Modalities <small>e.g. CT,DX; empty = all</small></span>
+      <input type="text" name="gateway.pull.modalities" th:value="${values['gateway.pull.modalities']}"></label>
+  </fieldset>
+
+  <div class="row">
+    <button type="submit" name="action" value="save">Save</button>
+    <button type="submit" name="action" value="deploy">Save and deploy to BridgeLink</button>
+  </div>
+  <p class="hint">Saved to <code th:text="${settingsFile}">data/settings.properties</code>; once saved, these values win
+    over the environment and application.yml (delete the file to go back).</p>
+</form>
+
+<fieldset>
+  <legend>Status</legend>
+  <table>
+    <tr><td>Last deploy</td><td th:text="${lastDeploy}">none</td></tr>
+    <tr><td>Last pull round</td><td th:text="${lastRound}">none</td></tr>
+  </table>
+  <div class="row">
+    <form method="post" action="/deploy"><button type="submit">Deploy saved channel</button></form>
+    <form method="post" action="/pull/echo"><button type="submit">Test PACS (C-ECHO)</button></form>
+    <form method="post" action="/pull/now"><button type="submit">Pull now</button></form>
+  </div>
+</fieldset>
+</body>
+</html>

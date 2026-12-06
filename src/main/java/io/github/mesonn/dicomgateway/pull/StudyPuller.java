@@ -5,9 +5,11 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import io.github.mesonn.dicomgateway.config.PullProperties;
 import io.github.mesonn.dicomgateway.registry.ArchiveRegistry;
+import io.github.mesonn.dicomgateway.settings.GatewaySettingsStore;
 import io.github.mesonn.dicomgateway.study.StudyCompletionTracker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -21,6 +23,7 @@ import org.springframework.stereotype.Component;
  * once, however it arrived.
  *
  * Nothing is deleted or written here, so a failed round loses nothing: the next round simply asks again.
+ * The settings are read from the {@link GatewaySettingsStore} at every tick, so changes from the UI apply at once.
  */
 @Component
 public class StudyPuller {
@@ -33,16 +36,18 @@ public class StudyPuller {
     private final ArchiveRegistry registry;
     private final StudyCompletionTracker tracker;
     private final Clock clock;
-    private volatile PullProperties settings;
+    private final GatewaySettingsStore store;
+    private final AtomicBoolean pullRequested = new AtomicBoolean();
     private volatile PullRound lastRound;
 
     public StudyPuller(PacsClient pacs, ArchiveRegistry registry, StudyCompletionTracker tracker, Clock clock,
-                       PullProperties settings) {
+                       GatewaySettingsStore store) {
         this.pacs = pacs;
         this.registry = registry;
         this.tracker = tracker;
         this.clock = clock;
-        this.settings = settings;
+        this.store = store;
+        PullProperties settings = store.current().pull();
         if (settings.enabled()) {
             log.info("Pull enabled: {} every {}, study dates {} to {}, modalities {}", settings.pacs(),
                     settings.interval(), orOpen(settings.studyDateFrom()), orOpen(settings.studyDateTo()),
@@ -50,8 +55,9 @@ public class StudyPuller {
         }
     }
 
-    public PullProperties settings() {
-        return settings;
+    /** "Pull now" from the UI: the next tick (within 5 s) starts a round, even if the pull is switched off. */
+    public void pullSoon() {
+        pullRequested.set(true);
     }
 
     /** The last round, or null before the first one. */
@@ -65,14 +71,16 @@ public class StudyPuller {
      */
     @Scheduled(fixedDelay = 5, timeUnit = TimeUnit.SECONDS)
     public void pullWhenDue() {
-        PullProperties current = settings;
-        if (!current.enabled()) {
-            return;
-        }
+        PullProperties current = store.current().pull();
         Instant now = clock.instant();
-        PullRound previous = lastRound;
-        if (previous != null && now.isBefore(previous.startedAt().plus(current.interval()))) {
-            return;
+        if (!pullRequested.getAndSet(false)) {
+            if (!current.enabled()) {
+                return;
+            }
+            PullRound previous = lastRound;
+            if (previous != null && now.isBefore(previous.startedAt().plus(current.interval()))) {
+                return;
+            }
         }
         try {
             lastRound = pullOnce(current);
