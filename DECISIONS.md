@@ -170,6 +170,46 @@ Format: decision, alternatives considered, reason.
   images → `<uid>.zip` (100) + `<uid>_part2.zip` (33). The whole CT (133) sent again → 133 × "Skipped", 0 DMS calls.
   After an app restart the DX was still skipped. Mutation test: removing check 1 or 2 makes the tests fail.
 
+## D11: Pull = C-MOVE to our own AE, "already archived" decided by instance counts
+
+- **Decision:** [StudyPuller](src/main/java/io/github/mesonn/dicomgateway/pull/StudyPuller.java) runs a round every
+  `gateway.pull.interval`: C-ECHO → C-FIND (Study Root, level STUDY, study date range, modality filter) → C-MOVE of
+  every study the DMS does not have completely, with **our own AE title** (`DMSGATEWAY`, the BridgeLink listener) as
+  move destination. The images then take exactly the Part A path (listener → ingest → quiet period → DMS), so the
+  pull adds no second upload path. The DICOM client is
+  [PacsClient](src/main/java/io/github/mesonn/dicomgateway/pull/PacsClient.java) (dcm4che-net, the SCU side in Java;
+  BridgeLink stays the SCP).
+- **"Already transferred studies are not fetched again":** the C-FIND asks for *Number of Study Related Instances*.
+  If the registry (D10) has at least that many instances of the study, it is skipped. If the PACS has more (late
+  images), the study is moved again: the ingest drops the known instances, only the new ones become a supplement
+  document. A study whose images are still waiting for their quiet period (or a DMS retry) is skipped too. A PACS that
+  does not report a count: skipped once anything of the study is archived. Push and pull share the registry, so a
+  study that was pushed is not pulled.
+- **Why C-MOVE and not C-GET:** the task asks for C-MOVE, and it reuses the listener (C-GET would need a second
+  receiving path inside the app). Cost: the PACS must know our AE title with host and port (Orthanc:
+  `DicomModalities`).
+- **One association per operation** (echo, each find, each move): every operation starts clean, a broken association
+  never affects the next one. Timeouts: connect 5 s, association 10 s, C-FIND response 60 s, C-MOVE 5 min between two
+  responses.
+- **Modality filter = one C-FIND per modality**, merged by Study UID. A multi-valued `ModalitiesInStudy` (`CT\MR`)
+  is not supported by every PACS; one value per query is.
+- **No patient data in the query:** the C-FIND asks only for Study UID, study date, modalities and instance count. So
+  patient names cannot end up in our logs.
+- **Interval check instead of a fixed schedule:** a 5 s tick starts a round when `interval` has passed. A changed
+  interval or "enabled" from the UI (step 11) applies without a restart. Spring's scheduler gets 2 threads, so a C-MOVE
+  that runs for minutes does not hold up the archiving.
+- **Pull is off by default:** a push-only setup never queries the PACS; `GATEWAY_PULL_ENABLED=true` or the UI turns
+  it on. Invalid settings (end date before start date, AE title longer than 16, lower-case modality) stop the start.
+- **Limitation:** the date range is absolute. Every round asks for the whole range, so in production the start date
+  should be recent (or a relative window "last N days", not built). A study moved again before BridgeLink delivered it
+  (interval shorter than the transfer) only costs traffic: the ingest makes re-deliveries harmless.
+- **Measured against Orthanc:** 3 studies, 2 of them pushed earlier → round 1 moved only the third (archived 13 s
+  later), round 2 moved nothing (0 DMS calls). One image added to the CT in Orthanc (134 vs. 133 archived) → the CT
+  was moved again (134 images in 31 s), 133 were skipped at ingest, the new one became `_part2.zip`. Orthanc stopped →
+  one warning line, the next round worked again. Date from 2001-01-01 → 0 studies; modality DX → 2 studies; end date
+  before start date → the app does not start. Tests use a fake PACS (a real dcm4che SCP on a local port); breaking
+  the move destination or the date filter makes them fail.
+
 ## Where I corrected the AI
 
 Mistakes in AI-generated code that were caught by testing each step against the real containers:
@@ -201,5 +241,8 @@ Mistakes in AI-generated code that were caught by testing each step against the 
 11. **`setup-bridgelink.sh` let `.env` overwrite the command line.** `VAR=value ./scripts/setup-bridgelink.sh` was
     silently ignored for every variable that is also in `.env`. Found because the "wrong password" test succeeded.
     Fix: `.env` only fills in variables the environment does not set (the docker compose rule).
+12. **The same `.env.example` trap a second time.** The first draft of the pull variables had a note after `=`
+    (`GATEWAY_PULL_MODALITIES=   (empty = all; e.g. CT,DX)`), which breaks `source .env` once uncommented (see 3).
+    Caught before the commit by sourcing the uncommented file. Fix: the note is on its own comment line.
 
 Lesson: an AI-generated change only counts as done after a test against the real system, including a negative test.

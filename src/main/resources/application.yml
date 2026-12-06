@@ -12,6 +12,12 @@ spring:
       # Creates the table on first start. Fine for one local table; a shared database would get Flyway migrations.
       ddl-auto: update
 
+  task:
+    scheduling:
+      pool:
+        # Two scheduled jobs (study tracker, pull): a C-MOVE that runs for minutes must not hold up the archiving.
+        size: 2
+
 server:
   port: 8080
 
@@ -26,6 +32,23 @@ gateway:
     quiet-period: 60s
     # How often the gateway looks for complete studies.
     check-interval: 5s
+  pull:
+    # Part B: ask the PACS for studies (C-FIND) and have new ones sent to us (C-MOVE). Off by default.
+    # Environment variables: GATEWAY_PULL_ENABLED=true, GATEWAY_PULL_INTERVAL=1m, GATEWAY_PULL_MODALITIES=CT,DX ...
+    enabled: false
+    interval: 5m
+    pacs:
+      ae-title: ORTHANC
+      host: localhost
+      port: 4242
+    # Our AE title: calling AE of the queries and C-MOVE destination (= the BridgeLink listener from Part A).
+    ae-title: ${GATEWAY_AE_TITLE:DMSGATEWAY}
+    # Study date range (YYYY-MM-DD, empty = open). The anonymized LIDC test data all have the study date 2000-01-01.
+    # Every round asks for the whole range: in production use a recent start date.
+    study-date-from: 2000-01-01
+    study-date-to:
+    # Only studies with one of these modalities, comma-separated (empty = all).
+    modalities:
   dms:
     # Defaults = the local Mockoon mock (docker compose). env.sh loads the real values from .env (see .env.example).
     base-url: ${DMS_BASE_URL:http://localhost:3001}

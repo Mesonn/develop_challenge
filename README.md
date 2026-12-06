@@ -1,21 +1,23 @@
 # DICOM → d.velop DMS Gateway
 
-A DICOM node that receives imaging studies from a PACS and archives them in the d.velop DMS: one document per study,
-with the study's metadata as DMS properties, and no duplicates when a study is delivered again.
+A DICOM node that archives imaging studies from a PACS in the d.velop DMS: one document per study, with the study's
+metadata as DMS properties, and no duplicates when a study is delivered again. Studies arrive either because the PACS
+sends them (**push**) or because the gateway asks the PACS for new studies and fetches them (**pull**).
 
 ```
                       ┌────────────── BridgeLink (Docker) ──────────────┐
 Orthanc (PACS) ─────▶ │ DICOM Listener      ──▶   HTTP Sender            │ ──▶ Spring app ──REST──▶ d.velop DMS
  C-ECHO / C-STORE     │ AE DMSGATEWAY:11112       queue + retry          │     :8080           (mock: Mockoon)
-                      │ + calling-AE whitelist                           │      │
-                      └──────────────────────────────────────────────────┘      ▼
-                                                                          data/ (disk + H2 registry)
+      ▲               │ + calling-AE whitelist                           │      │
+      │               └──────────────────────────────────────────────────┘      ├──▶ data/ (disk + H2 registry)
+      │                                                                         │
+      └──── pull: C-ECHO / C-FIND / C-MOVE (destination DMSGATEWAY) ────────────┘
 ```
 
 | Version | Content |
 |---|---|
 | **0.1** | Part A, **Push**: C-ECHO and C-STORE SCP, upload to the DMS, no duplicates |
-| 0.2 (next) | Part B, **Pull**: periodic C-ECHO / C-FIND / C-MOVE, configuration UI with BridgeLink deploy |
+| 0.2 (in progress) | Part B, **Pull**: periodic C-ECHO / C-FIND / C-MOVE (done), configuration UI with BridgeLink deploy (next) |
 
 ## 1. Quick start (about 10 minutes)
 
@@ -54,6 +56,20 @@ Archived study 1.3.6...630178 as DMS document D152409026 (133 instances)
 and `data/incoming/` is empty again. **Send the same study again:** 133 × `Skipped Instance[...]: already in the DMS`,
 no call to the DMS.
 
+**Pull (Part B):** stop the app (Ctrl+C) and start it with pull switched on, every minute:
+```bash
+GATEWAY_PULL_ENABLED=true GATEWAY_PULL_INTERVAL=1m ./mvnw spring-boot:run
+```
+Each round logs one summary line. Studies you already sent above are skipped; the others are fetched:
+```
+Pull: C-MOVE study 1.3.6...335511 (2 instances in the PACS, 0 already archived) to DMSGATEWAY
+Pull from ORTHANC@localhost:4242: 3 studies found, 1 moved, 2 already archived, 0 in progress, 0 failed
+```
+followed by the same `Uploading` / `Archived` lines as above. From then on every round says `0 moved, 3 already
+archived` and causes no DMS call. A study whose images are still waiting for their quiet period counts as
+`in progress`. With Orthanc stopped (`docker compose stop orthanc`) a round logs `No association with
+ORTHANC@localhost:4242 ... Connection refused` and the next one works again.
+
 **Negative test (AE whitelist):** `GATEWAY_ALLOWED_AE_TITLES=OTHER_PACS ./scripts/setup-bridgelink.sh`, then the
 C-ECHO above fails (`Error in the network protocol` = association rejected). Run the script without the variable to
 allow `ORTHANC` again.
@@ -75,6 +91,15 @@ allow `ORTHANC` again.
    document is created with 8 properties. Only after the DMS answers **201 Created** is it recorded in the archive
    registry and are the received files deleted. If anything fails, the files stay and the whole study is tried
    again after the next quiet period.
+
+**Pull (Part B)** reuses all of this. Every `gateway.pull.interval` the
+[StudyPuller](src/main/java/io/github/mesonn/dicomgateway/pull/StudyPuller.java) sends a C-ECHO, then a C-FIND (Study
+Root, level STUDY, study date range, optional modality filter; it asks for no patient data) and then a C-MOVE for
+each study the DMS does not have completely, with our own AE title `DMSGATEWAY` as destination. The PACS sends the
+images to the BridgeLink listener, so they take exactly steps 1 to 5. A study is skipped if the archive registry has
+at least as many of its instances as the PACS reports (*Number of Study Related Instances*), or if its images are still
+waiting for the quiet period. If the PACS has more (late images), the study is fetched again and only the new images
+are archived, as a supplement document. Details: [DECISIONS.md, D11](DECISIONS.md#d11-pull--c-move-to-our-own-ae-already-archived-decided-by-instance-counts).
 
 DMS properties (empty values are left out; all keys are configurable):
 
@@ -135,6 +160,20 @@ which also switches to Java 17).
 | `GATEWAY_DATA_DIR` | `./data` | received files and the registry (H2 needs `./` or an absolute path) |
 | `GATEWAY_STUDY_QUIETPERIOD` | `60s` | a study is complete after this long without a new image (`10s` for quick tests) |
 
+Pull (Part B); every variable is optional:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `GATEWAY_PULL_ENABLED` | `false` | pull at all |
+| `GATEWAY_PULL_INTERVAL` | `5m` | time between two rounds (at least `10s`) |
+| `GATEWAY_PULL_PACS_AETITLE`, `_HOST`, `_PORT` | `ORTHANC`, `localhost`, `4242` | the PACS to query |
+| `GATEWAY_AE_TITLE` | `DMSGATEWAY` | our AE title: calling AE and C-MOVE destination (the PACS must know it with host and port) |
+| `GATEWAY_PULL_STUDYDATEFROM`, `_STUDYDATETO` | `2000-01-01`, empty | study date range, `YYYY-MM-DD`, empty = open (the test data is from 2000-01-01) |
+| `GATEWAY_PULL_MODALITIES` | empty = all | e.g. `CT,DX` (one C-FIND per modality) |
+
+Invalid values (end before start, AE title longer than 16 characters, `ct` instead of `CT`) stop the start with a
+message naming the setting.
+
 For `scripts/setup-bridgelink.sh`:
 
 | Variable | Default | Meaning |
@@ -162,15 +201,16 @@ The DMS mock answers the calls the gateway uses (chunk upload, create document, 
 Notes on the data: the anonymization sets every Study Date to `20000101` and leaves the Accession Number empty
 (so that property is left out).
 
-**Unit tests:** `./mvnw test` (47 tests, no Docker needed). They cover ingest, the quiet period, packing, every header
-and byte of the DMS calls (`MockRestServiceServer`), the "delete only after 201" rule and the duplicate checks
-(registry against a real in-memory H2).
+**Unit tests:** `./mvnw test` (68 tests, no Docker needed). They cover ingest, the quiet period, packing, every header
+and byte of the DMS calls (`MockRestServiceServer`), the "delete only after 201" rule, the duplicate checks
+(registry against a real in-memory H2), the pull decisions, and the DICOM queries against a fake PACS (a real dcm4che
+SCP on a local port: query level, date range, modality filter, move destination, rejected association).
 
 ## 7. Design decisions
 
 All decisions with reasons and rejected alternatives are in [DECISIONS.md](DECISIONS.md): why BridgeLink forwards over
 HTTP (D3), the AE whitelist as an extension (D4), how the DMS API is used (D6), "disk first, then answer" (D7),
-the document unit (D8), "all or nothing" uploads (D9) and duplicate prevention (D10).
+the document unit (D8), "all or nothing" uploads (D9), duplicate prevention (D10) and the pull (D11).
 
 ## 8. Known limitations
 
@@ -184,6 +224,8 @@ the document unit (D8), "all or nothing" uploads (D9) and duplicate prevention (
   Production: BridgeLink on PostgreSQL with message pruning.
 - **One gateway per data folder** (H2 is a local file). Several instances would share a PostgreSQL registry.
 - **The DMS's reaction to a duplicate `uniqueTag`** could not be tested (the mock accepts everything).
+- **The pull date range is absolute.** Every round queries the whole range; in production set a recent start date
+  (a relative window like "last 7 days" is not built). C-GET (Part C) is not built either.
 
 ## 9. AI-assisted development
 

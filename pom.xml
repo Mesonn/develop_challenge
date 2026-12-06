@@ -56,6 +56,12 @@
 			<version>${dcm4che.version}</version>
 		</dependency>
 		<dependency>
+			<!-- DICOM networking: our C-ECHO / C-FIND / C-MOVE client (Part B, Pull) -->
+			<groupId>org.dcm4che</groupId>
+			<artifactId>dcm4che-net</artifactId>
+			<version>${dcm4che.version}</version>
+		</dependency>
+		<dependency>
 			<groupId>com.h2database</groupId>
 			<artifactId>h2</artifactId>
 			<scope>runtime</scope>
