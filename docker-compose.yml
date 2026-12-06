@@ -25,7 +25,8 @@ services:
       - orthanc-db:/var/lib/orthanc/db
 
   bridgelink:
-    image: innovarhealthcare/bridgelink:26.9.0
+    build: ./bridgelink   # BridgeLink 26.9.0 + our calling-AE whitelist extension (see bridgelink/Dockerfile)
+    image: dicom-dms-gateway/bridgelink:26.9.0
     ports:
       - "8443:8443"     # admin REST API (used by our app to import/deploy the channel)
       - "11112:11112"   # DICOM listener of the deployed channel
