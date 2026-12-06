@@ -74,10 +74,12 @@ no call to the DMS.
 
 **Pull (Part B):** on the page, tick **Pull enabled**, set the interval to `1m` and click **Save** (or click **Pull
 now** for one round, also when pull is off). **Test PACS (C-ECHO)** checks the connection first. Each round logs one
-summary line, and the page shows the last one. Studies you already sent above are skipped; the others are fetched:
+summary line, and the page shows the last one. The CT study you sent above is skipped; the two X-ray studies are
+fetched:
 ```
 Pull: C-MOVE study 1.3.6...335511 (2 instances in the PACS, 0 already archived) to DMSGATEWAY
-Pull from ORTHANC@localhost:4242: 3 studies found, 1 moved, 2 already archived, 0 in progress, 0 failed
+Pull: C-MOVE study 1.3.6...626851 (1 instances in the PACS, 0 already archived) to DMSGATEWAY
+Pull from ORTHANC@localhost:4242: 3 studies found, 2 moved, 1 already archived, 0 in progress, 0 failed
 ```
 followed by the same `Uploading` / `Archived` lines as above. From then on every round says `0 moved, 3 already
 archived` and causes no DMS call. A study whose images are still waiting for their quiet period counts as
