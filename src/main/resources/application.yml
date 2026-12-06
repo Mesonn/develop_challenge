@@ -1,0 +1,9 @@
+spring:
+  application:
+    name: dicom-dms-gateway
+  jpa:
+    # No lazy DB access during HTML rendering; keeps transactions inside the service layer.
+    open-in-view: false
+
+server:
+  port: 8080
