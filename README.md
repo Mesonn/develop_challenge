@@ -286,6 +286,8 @@ configuration UI with the deploy button (D12).
   Production: BridgeLink on PostgreSQL with message pruning.
 - **One gateway per data folder** (H2 is a local file). Several instances would share a PostgreSQL registry.
 - **The DMS's reaction to a duplicate `uniqueTag`** could not be tested (the mock accepts everything).
+- **Corrections in the PACS are not passed on** (e.g. a study moved to another patient, a patient merge): an image
+  that was already archived is dropped even if its patient data changed.
 - **The pull date range is absolute.** Every round queries the whole range; in production set a recent start date
   (a relative window like "last 7 days" is not built).
 
