@@ -18,3 +18,21 @@ gateway:
     quiet-period: 60s
     # How often the gateway looks for complete studies.
     check-interval: 5s
+  dms:
+    # Defaults = the local Mockoon mock (docker compose). env.sh loads the real values from .env (see .env.example).
+    base-url: ${DMS_BASE_URL:http://localhost:3001}
+    api-key: ${DMS_API_KEY:mock-api-key}
+    repository-id: ${DMS_REPOSITORY_ID:mock-repository}
+    # Every repository has its own keys: look them up with GET /dms/r/{repo}/source (docs/dms-api.md).
+    category: ${DMS_CATEGORY:dicom-study}
+    property-keys:
+      patient-id: ${DMS_KEY_PATIENT_ID:patient-id}
+      patient-name: ${DMS_KEY_PATIENT_NAME:patient-name}
+      patient-birth-date: ${DMS_KEY_PATIENT_BIRTH_DATE:patient-birth-date}
+      study-instance-uid: ${DMS_KEY_STUDY_INSTANCE_UID:study-instance-uid}
+      accession-number: ${DMS_KEY_ACCESSION_NUMBER:accession-number}
+      study-date: ${DMS_KEY_STUDY_DATE:study-date}
+      modalities: ${DMS_KEY_MODALITIES:modalities}
+      study-description: ${DMS_KEY_STUDY_DESCRIPTION:study-description}
+    # Size of one upload piece (= memory per upload).
+    chunk-size: 5MB

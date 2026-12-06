@@ -119,6 +119,28 @@ Format: decision, alternatives considered, reason.
 - **Measured:** after a restart both waiting studies were packed 60.6 s later. The CT study (133 instances) sent over
   32 s was packed **once**, 64 s after its **last** instance; all 133 files in the ZIP are byte-identical.
 
+## D9: Upload = all or nothing, files deleted only after "201 Created"
+
+- **Decision:** [StudyArchiver](src/main/java/io/github/mesonn/dicomgateway/study/StudyArchiver.java) packs the study, the
+  [DmsClient](src/main/java/io/github/mesonn/dicomgateway/dms/DmsClient.java) uploads the ZIP in chunks (default 5 MB) and creates
+  the document. Only after the DMS answered **201** are exactly the files in the ZIP deleted (a file that arrived
+  meanwhile stays for the next round). Any failure (DMS down, timeout, 4xx, 5xx, 429) → exception → files stay → the
+  whole study is tried again after the next quiet period.
+- **No retry loop inside the client.** One retry mechanism (the tracker's) instead of two: simpler and every failure
+  path is the same. A broken chunk sequence is restarted from the first chunk anyway (API rule).
+  Risk: the DMS creates the document but the answer is lost → the retry creates it again → handled by the duplicate
+  checks of step 8 (search before create, `uniqueTag`).
+- **Configuration errors are retried too** (e.g. 404 wrong repository): the data stays safe until an admin fixes the
+  configuration, with one clear ERROR line per attempt, e.g.
+  `DMS answered 404 to POST /dms/r/wrong-repo/blob/chunk/: Unknown repository ID.` (the stack trace only at DEBUG).
+- **HTTP client:** Spring `RestClient` on Java's own `HttpClient` (no extra dependency), forced to HTTP/1.1, timeouts
+  10 s connect / 2 min read. The API key is a default header; `DmsProperties.toString()` hides it.
+- **Field mapping:** fields without a value are left out (not sent empty). Dates as `YYYY-MM-DD`. The DICOM name
+  `Müller^Anna` becomes `Müller, Anna`. All keys (category + 8 properties) are configurable (`DMS_CATEGORY`,
+  `DMS_KEY_*`), because every repository has its own.
+- **Measured against the mock:** CT study (34.7 MB ZIP) = 1 + 6 chunks + 1 document, all accepted (no 401/403/400).
+  DMS stopped → 2 failed attempts, files kept → DMS started → archived 3 s later, files deleted.
+
 ## Where I corrected the AI
 
 Mistakes in AI-generated code that were caught by testing each step against the real containers:
@@ -138,5 +160,8 @@ Mistakes in AI-generated code that were caught by testing each step against the 
 7. **Test helper wrote the same SOP Instance UID into every file's meta header.** Harmless with one instance per
    test, wrong as soon as a test builds a whole study. Found when reviewing the helper before writing the step-6
    tests. Fix: the meta header takes the UIDs from the dataset.
+8. **A failed upload logged a full stack trace on every retry.** Found in the failure test with the DMS stopped: a long
+   outage would write a stack trace every minute and bury everything else. Fix: one ERROR line per attempt with the
+   reason, the stack trace only at DEBUG.
 
 Lesson: an AI-generated change only counts as done after a test against the real system, including a negative test.

@@ -77,7 +77,9 @@ public class StudyCompletionTracker {
                 handler.studyComplete(studyInstanceUid);
             } catch (IOException | RuntimeException e) {
                 // The files stay in incoming/; try again after another quiet period.
-                log.error("Archiving study {} failed, retrying in {}", studyInstanceUid, quietPeriod, e);
+                // One line per attempt: a DMS outage must not flood the log with a stack trace every minute.
+                log.error("Archiving study {} failed, retrying in {}: {}", studyInstanceUid, quietPeriod, e.toString());
+                log.debug("Details of the failed attempt for study {}", studyInstanceUid, e);
                 lastInstanceAt.putIfAbsent(studyInstanceUid, clock.instant());
             }
         }

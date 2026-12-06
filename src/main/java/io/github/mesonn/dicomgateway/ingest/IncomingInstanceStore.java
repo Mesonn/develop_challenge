@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -107,6 +108,23 @@ public class IncomingInstanceStore {
         // On Linux/macOS (rename) and Windows (MoveFileEx) an atomic move replaces an existing target.
         Files.move(received, target, ATOMIC_MOVE);
         return alreadyThere;
+    }
+
+    /**
+     * Deletes the files of a study after the DMS confirmed the upload: exactly the given files, then the study folder
+     * if it is empty. A file that arrived during the upload is not in the list, so it stays for the next round.
+     */
+    public void deleteArchived(String studyInstanceUid, List<Path> archivedFiles) throws IOException {
+        for (Path file : archivedFiles) {
+            Files.deleteIfExists(file);
+        }
+        try {
+            Files.deleteIfExists(incoming.resolve(studyInstanceUid));
+        } catch (DirectoryNotEmptyException newInstanceArrived) {
+            // keep the folder: the new instance has started its own quiet period
+        }
+        // If an instance arrives exactly between this delete and its own move into the folder, its move fails,
+        // the sender gets an error and sends it again: nothing is lost.
     }
 
     /** Keeps unusable data in {@code rejected/} instead of deleting it. */
