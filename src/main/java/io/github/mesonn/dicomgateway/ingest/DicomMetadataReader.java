@@ -50,12 +50,17 @@ public class DicomMetadataReader {
                 text(attrs, Tag.StudyDescription));
     }
 
+    /** True if the value is a syntactically valid DICOM UID, and therefore safe as a file or folder name. */
+    public static boolean isValidUid(String value) {
+        return value != null && value.length() <= UID_MAX_LENGTH && UID.matcher(value).matches();
+    }
+
     private static String requireUid(Attributes attrs, int tag, String name) {
         String uid = text(attrs, tag);
         if (uid == null) {
             throw new InvalidDicomException(name + " is missing");
         }
-        if (uid.length() > UID_MAX_LENGTH || !UID.matcher(uid).matches()) {
+        if (!isValidUid(uid)) {
             throw new InvalidDicomException(name + " is not a valid DICOM UID");
         }
         return uid;

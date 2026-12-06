@@ -7,9 +7,13 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.stream.Stream;
 
 import io.github.mesonn.dicomgateway.config.StorageProperties;
+import io.github.mesonn.dicomgateway.config.StudyProperties;
+import io.github.mesonn.dicomgateway.study.StudyCompletionTracker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,11 +23,15 @@ class InstanceIngestServiceTest {
     @TempDir
     Path base;
 
+    private StudyCompletionTracker tracker;
     private InstanceIngestService service;
 
     @BeforeEach
-    void setUp() {
-        service = new InstanceIngestService(new IncomingInstanceStore(new StorageProperties(base)), new DicomMetadataReader());
+    void setUp() throws IOException {
+        IncomingInstanceStore store = new IncomingInstanceStore(new StorageProperties(base));
+        tracker = new StudyCompletionTracker(store, new StudyProperties(Duration.ofSeconds(60), Duration.ofSeconds(5)),
+                Clock.systemUTC(), studyUid -> { });
+        service = new InstanceIngestService(store, new DicomMetadataReader(), tracker);
     }
 
     @Test
@@ -36,6 +44,13 @@ class InstanceIngestServiceTest {
         assertThat(stored).exists().hasBinaryContent(dicom);
         assertThat(result.redelivery()).isFalse();
         assertThat(filesIn(base.resolve("tmp"))).isZero();
+    }
+
+    @Test
+    void storedInstanceStartsTheQuietPeriodOfItsStudy() throws IOException {
+        service.ingest(new ByteArrayInputStream(DicomTestFiles.toBytes(DicomTestFiles.completeCt())), "ORTHANC");
+
+        assertThat(tracker.waitingStudies()).containsExactly(DicomTestFiles.STUDY_UID);
     }
 
     @Test
@@ -56,6 +71,7 @@ class InstanceIngestServiceTest {
 
         assertThat(filesIn(base.resolve("rejected"))).isEqualTo(1);
         assertThat(filesIn(base.resolve("incoming"))).isZero();
+        assertThat(tracker.waitingStudies()).isEmpty();
         assertThat(filesIn(base.resolve("tmp"))).isZero();
     }
 

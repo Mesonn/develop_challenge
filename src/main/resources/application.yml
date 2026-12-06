@@ -12,3 +12,9 @@ gateway:
   storage:
     # Received files wait here until the DMS upload is confirmed (tmp/, incoming/, rejected/ are created below it).
     directory: ${GATEWAY_DATA_DIR:data}
+  study:
+    # A study counts as complete when no new instance has arrived for this long (DICOM has no "end of study"
+    # message). Same idea and default as Orthanc's "StableAge".
+    quiet-period: 60s
+    # How often the gateway looks for complete studies.
+    check-interval: 5s

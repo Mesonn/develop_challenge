@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import io.github.mesonn.dicomgateway.study.StudyCompletionTracker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -23,10 +24,12 @@ public class InstanceIngestService {
 
     private final IncomingInstanceStore store;
     private final DicomMetadataReader reader;
+    private final StudyCompletionTracker tracker;
 
-    public InstanceIngestService(IncomingInstanceStore store, DicomMetadataReader reader) {
+    public InstanceIngestService(IncomingInstanceStore store, DicomMetadataReader reader, StudyCompletionTracker tracker) {
         this.store = store;
         this.reader = reader;
+        this.tracker = tracker;
     }
 
     public IngestResult ingest(InputStream body, String callingAet) throws IOException {
@@ -48,6 +51,9 @@ public class InstanceIngestService {
             Files.deleteIfExists(received); // not acknowledged, so the sender retries
             throw e;
         }
+
+        // Only after the file is in incoming/: (re)start the quiet period of its study.
+        tracker.instanceStored(metadata.studyInstanceUid());
 
         log.info("Received {} from {}{}", metadata, callingAet, redelivery ? " (re-delivery, replaced)" : "");
         return new IngestResult(metadata.studyInstanceUid(), metadata.sopInstanceUid(), redelivery);

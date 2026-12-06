@@ -91,6 +91,34 @@ Format: decision, alternatives considered, reason.
 - **Alternatives:** parse in memory before writing (fails for large instances, data lost on crash); a database BLOB
   (bigger DB, no benefit over files for a store-and-forward buffer).
 
+## D8: Document unit = one ZIP per study, complete after a quiet period
+
+- **Decision:** One DMS document per **study**. Its file is a ZIP with every instance **unchanged**
+  (`<SeriesUID>/<SOPUID>.dcm`); its properties are the 8 archive fields, merged from all instances (each field takes the
+  first value present, modalities = all modalities of the study). A study counts as complete when no new instance has
+  arrived for `gateway.study.quiet-period` (default 60 s, the same idea and default as Orthanc's `StableAge`).
+- **Why a study:** one examination = one order = one accession number = one report. Doctors, the archive and the
+  required fields themselves are study-level (Study UID, accession number, study date, description, modalities).
+  *Per instance* would create hundreds to thousands of DMS documents per CT (unusable, and the cloud allows 1600 new
+  documents per minute). *Per series* still splits one examination and has no required series-level field.
+- **Why a ZIP:** a DMS document holds one file. The DICOM files stay byte-identical, so they can be loaded back into any
+  PACS or viewer. Deflate halves CT data (measured: 68.6 MB → 34.7 MB). Possible improvement: add a DICOMDIR so
+  viewers can open the ZIP directly.
+- **Why a quiet period:** C-STORE has no "study finished" signal. Alternatives: (a) Storage Commitment: not every
+  sender uses it, and it confirms storage, not completeness. (b) Expected count from C-FIND
+  (`NumberOfStudyRelatedInstances`): only possible for Pull; could be added there later. (c) End of the association:
+  a sender may split a study over several associations or send several studies in one.
+- **State lives on disk only:** the tracker's map is just a timer per study. After a restart it is rebuilt from the
+  folders in `incoming/` and waits one full quiet period (BridgeLink's queue may still deliver). The archive fields are
+  read again from the headers when packing (133 instances: 1.3 s), so no database is needed for this step.
+- **Concurrency:** the file is stored *before* the timer is touched, and the hand-over removes a study only if its
+  timer did not change (compare-and-remove). An instance that arrives while a study is packed starts a new round;
+  after the upload only the files that are in the ZIP will be deleted.
+- **Open (next steps):** instances that arrive after the hand-over (late instances) and re-sent studies are packed
+  again: duplicates are prevented in step 7/8, not here.
+- **Measured:** after a restart both waiting studies were packed 60.6 s later. The CT study (133 instances) sent over
+  32 s was packed **once**, 64 s after its **last** instance; all 133 files in the ZIP are byte-identical.
+
 ## Where I corrected the AI
 
 Mistakes in AI-generated code that were caught by testing each step against the real containers:
@@ -107,5 +135,8 @@ Mistakes in AI-generated code that were caught by testing each step against the 
    safe in the queue but was never delivered. Fix: 2 GB heap; re-tested, including a BridgeLink restart.
 6. **Poison-message loop.** The same channel retried an invalid instance (HTTP 400) every 10 s forever, each time
    adding a copy to `rejected/`. Fix: response transformer (D3, retry rules).
+7. **Test helper wrote the same SOP Instance UID into every file's meta header.** Harmless with one instance per
+   test, wrong as soon as a test builds a whole study. Found when reviewing the helper before writing the step-6
+   tests. Fix: the meta header takes the UIDs from the dataset.
 
 Lesson: an AI-generated change only counts as done after a test against the real system, including a negative test.

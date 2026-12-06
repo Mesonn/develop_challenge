@@ -43,6 +43,15 @@ public final class DicomTestFiles {
         return ds;
     }
 
+    /** A complete instance of the test study with its own series, SOP UID and modality. */
+    public static Attributes instance(String seriesUid, String sopUid, String modality) {
+        Attributes ds = completeCt();
+        ds.setString(Tag.SeriesInstanceUID, VR.UI, seriesUid);
+        ds.setString(Tag.SOPInstanceUID, VR.UI, sopUid);
+        ds.setString(Tag.Modality, VR.CS, modality);
+        return ds;
+    }
+
     /** Like the LIDC-IDRI test data: name, birth date and accession number empty, description missing. */
     public static Attributes anonymizedCt() {
         Attributes ds = completeCt();
@@ -58,7 +67,7 @@ public final class DicomTestFiles {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (DicomOutputStream out = new DicomOutputStream(bytes, UID.ExplicitVRLittleEndian)) {
             out.writeDataset(Attributes.createFileMetaInformation(
-                    SOP_UID, UID.CTImageStorage, UID.ExplicitVRLittleEndian), ds);
+                    ds.getString(Tag.SOPInstanceUID), ds.getString(Tag.SOPClassUID), UID.ExplicitVRLittleEndian), ds);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

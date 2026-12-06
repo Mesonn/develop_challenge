@@ -14,7 +14,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import io.github.mesonn.dicomgateway.config.StorageProperties;
 import org.slf4j.Logger;
@@ -58,6 +60,24 @@ public class IncomingInstanceStore {
 
     public Path incomingDirectory() {
         return incoming;
+    }
+
+    /** Study folders in {@code incoming/}: every study that was received but is not archived yet. */
+    public List<String> studiesWaiting() throws IOException {
+        try (Stream<Path> dirs = Files.list(incoming)) {
+            return dirs.filter(Files::isDirectory).map(dir -> dir.getFileName().toString()).sorted().toList();
+        }
+    }
+
+    /** The received instance files of one study, sorted by name; empty if there are none. */
+    public List<Path> instanceFiles(String studyInstanceUid) throws IOException {
+        Path studyDir = incoming.resolve(studyInstanceUid);
+        if (!Files.isDirectory(studyDir)) {
+            return List.of();
+        }
+        try (Stream<Path> files = Files.list(studyDir)) {
+            return files.filter(file -> file.getFileName().toString().endsWith(".dcm")).sorted().toList();
+        }
     }
 
     /** Writes the request body to a new temporary file and forces it to disk (fsync) before returning. */
