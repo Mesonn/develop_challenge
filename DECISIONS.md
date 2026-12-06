@@ -198,5 +198,8 @@ Mistakes in AI-generated code that were caught by testing each step against the 
 10. **The first step-8 plan missed a crash case.** If the app dies after the registry write but before the files are
     deleted, the restarted app would have uploaded those images again as a "supplement". Found while designing, before
     writing code. Fix: check 2 (files of already archived instances are deleted, not uploaded).
+11. **`setup-bridgelink.sh` let `.env` overwrite the command line.** `VAR=value ./scripts/setup-bridgelink.sh` was
+    silently ignored for every variable that is also in `.env`. Found because the "wrong password" test succeeded.
+    Fix: `.env` only fills in variables the environment does not set (the docker compose rule).
 
 Lesson: an AI-generated change only counts as done after a test against the real system, including a negative test.
