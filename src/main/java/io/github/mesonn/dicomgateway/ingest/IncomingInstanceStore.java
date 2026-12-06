@@ -81,6 +81,12 @@ public class IncomingInstanceStore {
         }
     }
 
+    /** The SOP Instance UID of a file from {@link #instanceFiles}: they are named {@code <SOPUID>.dcm}. */
+    public static String sopInstanceUid(Path instanceFile) {
+        String name = instanceFile.getFileName().toString();
+        return name.substring(0, name.length() - ".dcm".length());
+    }
+
     /** Writes the request body to a new temporary file and forces it to disk (fsync) before returning. */
     public Path receive(InputStream body) throws IOException {
         Path file = tmp.resolve(UUID.randomUUID() + ".part");

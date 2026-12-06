@@ -1,17 +1,25 @@
 spring:
   application:
     name: dicom-dms-gateway
+  datasource:
+    # Archive registry (which instances are already in the DMS): an H2 database file next to the received data.
+    # H2 only accepts relative paths that start with ./ (hence the default ./data).
+    url: jdbc:h2:file:${gateway.storage.directory}/registry/archive
   jpa:
     # No lazy DB access during HTML rendering; keeps transactions inside the service layer.
     open-in-view: false
+    hibernate:
+      # Creates the table on first start. Fine for one local table; a shared database would get Flyway migrations.
+      ddl-auto: update
 
 server:
   port: 8080
 
 gateway:
   storage:
-    # Received files wait here until the DMS upload is confirmed (tmp/, incoming/, rejected/ are created below it).
-    directory: ${GATEWAY_DATA_DIR:data}
+    # Received files wait here until the DMS upload is confirmed (tmp/, incoming/, outgoing/, rejected/, registry/
+    # are created below it).
+    directory: ${GATEWAY_DATA_DIR:./data}
   study:
     # A study counts as complete when no new instance has arrived for this long (DICOM has no "end of study"
     # message). Same idea and default as Orthanc's "StableAge".

@@ -2,6 +2,8 @@ package io.github.mesonn.dicomgateway.ingest;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -13,6 +15,8 @@ import java.util.stream.Stream;
 
 import io.github.mesonn.dicomgateway.config.StorageProperties;
 import io.github.mesonn.dicomgateway.config.StudyProperties;
+import io.github.mesonn.dicomgateway.ingest.IngestResult.Outcome;
+import io.github.mesonn.dicomgateway.registry.ArchiveRegistry;
 import io.github.mesonn.dicomgateway.study.StudyCompletionTracker;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +28,7 @@ class InstanceIngestServiceTest {
     Path base;
 
     private StudyCompletionTracker tracker;
+    private final ArchiveRegistry registry = mock(ArchiveRegistry.class); // knows nothing unless a test says so
     private InstanceIngestService service;
 
     @BeforeEach
@@ -31,7 +36,7 @@ class InstanceIngestServiceTest {
         IncomingInstanceStore store = new IncomingInstanceStore(new StorageProperties(base));
         tracker = new StudyCompletionTracker(store, new StudyProperties(Duration.ofSeconds(60), Duration.ofSeconds(5)),
                 Clock.systemUTC(), studyUid -> { });
-        service = new InstanceIngestService(store, new DicomMetadataReader(), tracker);
+        service = new InstanceIngestService(store, new DicomMetadataReader(), tracker, registry);
     }
 
     @Test
@@ -42,7 +47,7 @@ class InstanceIngestServiceTest {
 
         Path stored = base.resolve("incoming").resolve(DicomTestFiles.STUDY_UID).resolve(DicomTestFiles.SOP_UID + ".dcm");
         assertThat(stored).exists().hasBinaryContent(dicom);
-        assertThat(result.redelivery()).isFalse();
+        assertThat(result.outcome()).isEqualTo(Outcome.STORED);
         assertThat(filesIn(base.resolve("tmp"))).isZero();
     }
 
@@ -60,8 +65,21 @@ class InstanceIngestServiceTest {
         service.ingest(new ByteArrayInputStream(dicom), "ORTHANC");
         IngestResult second = service.ingest(new ByteArrayInputStream(dicom), "ORTHANC");
 
-        assertThat(second.redelivery()).isTrue();
+        assertThat(second.outcome()).isEqualTo(Outcome.REPLACED);
         assertThat(filesIn(base.resolve("incoming").resolve(DicomTestFiles.STUDY_UID))).isEqualTo(1);
+    }
+
+    @Test
+    void instanceAlreadyInTheDmsIsAcknowledgedButNotStored() throws IOException {
+        when(registry.isArchived(DicomTestFiles.SOP_UID)).thenReturn(true);
+
+        IngestResult result = service.ingest(
+                new ByteArrayInputStream(DicomTestFiles.toBytes(DicomTestFiles.completeCt())), "ORTHANC");
+
+        assertThat(result.outcome()).isEqualTo(Outcome.ALREADY_ARCHIVED);
+        assertThat(filesIn(base.resolve("incoming"))).isZero();
+        assertThat(filesIn(base.resolve("tmp"))).isZero();
+        assertThat(tracker.waitingStudies()).isEmpty(); // nothing to upload
     }
 
     @Test

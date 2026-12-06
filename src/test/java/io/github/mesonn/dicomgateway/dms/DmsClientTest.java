@@ -65,7 +65,7 @@ class DmsClientTest {
         byte[] zip = new byte[zipSize];
         new Random(42).nextBytes(zip);
         Path file = Files.write(dir.resolve(STUDY + ".zip"), zip);
-        return new StudyPackage(metadata, file, zipSize, "q2FzaA==", List.of());
+        return new StudyPackage(metadata, file, zipSize, "q2FzaA==", List.of(), List.of(STUDY + ".1.1", STUDY + ".1.2"));
     }
 
     private static StudyMetadata complete() {
@@ -95,11 +95,11 @@ class DmsClientTest {
                 .andExpect(header("Authorization", "Bearer key-1"))
                 .andExpect(header("Origin", BASE))
                 .andExpect(content().contentTypeCompatibleWith("application/hal+json"))
-                .andExpect(jsonPath("$.filename").value(STUDY + ".zip"))
+                .andExpect(jsonPath("$.filename").value(STUDY + "_part2.zip")) // the caller's name, not the local file's
                 .andExpect(jsonPath("$.sourceId").value("/dms/r/repo-1/source"))
                 .andExpect(jsonPath("$.sourceCategory").value("dicom-study"))
                 .andExpect(jsonPath("$.contentLocationUri").value("/dms/r/repo-1/blob/chunk/upload-7"))
-                .andExpect(jsonPath("$.sourceProperties.uniqueTag").value(STUDY))
+                .andExpect(jsonPath("$.sourceProperties.uniqueTag").value(DmsClient.uniqueTag(study.sopInstanceUids())))
                 .andExpect(jsonPath("$.sourceProperties.checkHash").value("SHA256:q2FzaA=="))
                 .andExpect(property("study-instance-uid", STUDY))
                 .andExpect(property("patient-id", "TEST-0001"))
@@ -112,8 +112,17 @@ class DmsClientTest {
                         .value(containsInAnyOrder("CT", "SR")))
                 .andRespond(withCreatedEntity(URI.create("/dms/r/repo-1/o2m/D4711?sourceId=%2Fdms%2Fr%2Frepo-1%2Fsource")));
 
-        assertThat(client.archive(study)).isEqualTo("D4711");
+        assertThat(client.archive(study, STUDY + "_part2.zip")).isEqualTo("D4711");
         dms.verify();
+    }
+
+    @Test
+    void uniqueTagIsTheSameForTheSameImagesInAnyOrder() {
+        String tag = DmsClient.uniqueTag(List.of("1.2.3.1", "1.2.3.2"));
+
+        assertThat(DmsClient.uniqueTag(List.of("1.2.3.2", "1.2.3.1"))).isEqualTo(tag);
+        assertThat(DmsClient.uniqueTag(List.of("1.2.3.1", "1.2.3.2", "1.2.3.3"))).isNotEqualTo(tag);
+        assertThat(DmsClient.uniqueTag(List.of("1.2.3.1", "1.2.3.2"))).hasSize(44); // Base64 of 32 bytes
     }
 
     private static org.springframework.test.web.client.RequestMatcher property(String key, String value) {
@@ -133,7 +142,7 @@ class DmsClientTest {
                         .value(containsInAnyOrder("study-instance-uid", "patient-id", "study-date", "modalities")))
                 .andRespond(withCreatedEntity(URI.create("/dms/r/repo-1/o2m/D4712")));
 
-        assertThat(client.archive(study)).isEqualTo("D4712");
+        assertThat(client.archive(study, STUDY + ".zip")).isEqualTo("D4712");
         dms.verify();
     }
 
@@ -162,7 +171,7 @@ class DmsClientTest {
                 .andRespond(withStatus(HttpStatus.FORBIDDEN).contentType(MediaType.APPLICATION_JSON)
                         .body("{\"reason\":\"Origin header missing\",\"severity\":3}"));
 
-        assertThatThrownBy(() -> client.archive(study))
+        assertThatThrownBy(() -> client.archive(study, STUDY + ".zip"))
                 .isInstanceOf(DmsException.class)
                 .hasMessageContaining("403")
                 .hasMessageContaining("Origin header missing")

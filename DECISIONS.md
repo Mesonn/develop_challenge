@@ -114,8 +114,7 @@ Format: decision, alternatives considered, reason.
 - **Concurrency:** the file is stored *before* the timer is touched, and the hand-over removes a study only if its
   timer did not change (compare-and-remove). An instance that arrives while a study is packed starts a new round;
   after the upload only the files that are in the ZIP will be deleted.
-- **Open (next steps):** instances that arrive after the hand-over (late instances) and re-sent studies are packed
-  again: duplicates are prevented in step 7/8, not here.
+- **Late instances and re-sent studies:** see D10 (registry of archived instances, supplement documents).
 - **Measured:** after a restart both waiting studies were packed 60.6 s later. The CT study (133 instances) sent over
   32 s was packed **once**, 64 s after its **last** instance; all 133 files in the ZIP are byte-identical.
 
@@ -128,8 +127,7 @@ Format: decision, alternatives considered, reason.
   whole study is tried again after the next quiet period.
 - **No retry loop inside the client.** One retry mechanism (the tracker's) instead of two: simpler and every failure
   path is the same. A broken chunk sequence is restarted from the first chunk anyway (API rule).
-  Risk: the DMS creates the document but the answer is lost → the retry creates it again → handled by the duplicate
-  checks of step 8 (search before create, `uniqueTag`).
+  Risk: the DMS creates the document but the answer is lost → the retry creates it again. See D10, "known gap".
 - **Configuration errors are retried too** (e.g. 404 wrong repository): the data stays safe until an admin fixes the
   configuration, with one clear ERROR line per attempt, e.g.
   `DMS answered 404 to POST /dms/r/wrong-repo/blob/chunk/: Unknown repository ID.` (the stack trace only at DEBUG).
@@ -140,6 +138,37 @@ Format: decision, alternatives considered, reason.
   `DMS_KEY_*`), because every repository has its own.
 - **Measured against the mock:** CT study (34.7 MB ZIP) = 1 + 6 chunks + 1 document, all accepted (no 401/403/400).
   DMS stopped → 2 failed attempts, files kept → DMS started → archived 3 s later, files deleted.
+
+## D10: No duplicates = a registry of archived instances, keyed by SOP Instance UID
+
+- **Decision:** the table `archived_instance` (SOP Instance UID → Study UID, DMS document ID, time) in an H2 database
+  file (`data/registry/`), via
+  [ArchiveRegistry](src/main/java/io/github/mesonn/dicomgateway/registry/ArchiveRegistry.java). It is written right after
+  the DMS answered 201, in one transaction per document, and **before** the files are deleted.
+- **Why the SOP Instance UID:** the task says "the same image data". DICOM gives every image a worldwide unique UID, and
+  a changed image must get a new one. So "same SOP UID" = "same image", without comparing bytes.
+- **Three checks:**
+  1. **At ingest:** a known SOP UID is answered with 200 `"outcome":"ALREADY_ARCHIVED"` and not stored (200, so
+     BridgeLink does not retry). A re-delivered study costs no DMS call at all.
+  2. **Before packing:** files whose SOP UID is already known are deleted instead of uploaded. They exist after a crash
+     between the registry write and the file deletion, or if an instance is re-delivered at the very moment its study is
+     archived.
+  3. **`uniqueTag`** (d.3's own duplicate recognition) = SHA-256 of the sorted SOP UIDs: same images → same tag.
+- **Late instances** (a study gets new images after it was archived) → a **supplement document**
+  `<StudyUID>_part2.zip` with only the new images and the same 8 properties. A search by Study UID finds every part.
+  Rejected alternative: a new version of the first document (`PUT /o2m/{id}`). It keeps "one document per study",
+  but adding one image would mean downloading the whole study (GBs for a CT), re-zipping and uploading it again.
+- **Why H2 + Spring Data JPA:** both were already in the project. H2 is embedded (a file, no server), survives
+  restarts and has transactions. `ddl-auto: update` creates the table; with later schema changes this becomes a
+  Flyway migration. Writes use `saveAll` (merge), so recording the same instance twice does not fail.
+- **Known gap:** if the process dies in the milliseconds between the DMS's 201 and the registry commit, the study is
+  uploaded again after the restart. `uniqueTag` lets d.3 recognize that copy (not testable with the mock). Planned
+  fix: write a "pending" row before the upload; when a pending study is retried, search the DMS by Study UID
+  (`DmsClient.findDocument` exists) and adopt the document instead of uploading again. The same applies if the
+  registry file is lost: back it up together with the data folder.
+- **Measured against the mock:** DX sent twice → 1 document; on the 2nd delivery 0 DMS calls. CT sent as 100 + 33
+  images → `<uid>.zip` (100) + `<uid>_part2.zip` (33). The whole CT (133) sent again → 133 × "Skipped", 0 DMS calls.
+  After an app restart the DX was still skipped. Mutation test: removing check 1 or 2 makes the tests fail.
 
 ## Where I corrected the AI
 
@@ -163,5 +192,11 @@ Mistakes in AI-generated code that were caught by testing each step against the 
 8. **A failed upload logged a full stack trace on every retry.** Found in the failure test with the DMS stopped: a long
    outage would write a stack trace every minute and bury everything else. Fix: one ERROR line per attempt with the
    reason, the stack trace only at DEBUG.
+9. **`uniqueTag` = Study UID (step 7) would have blocked late instances.** The API describes `uniqueTag` as d.3's
+   duplicate recognition, so a supplement document with the same Study UID could have been rejected as a duplicate.
+   Found when reading the spec for step 8. Fix: a hash of the document's SOP UIDs.
+10. **The first step-8 plan missed a crash case.** If the app dies after the registry write but before the files are
+    deleted, the restarted app would have uploaded those images again as a "supplement". Found while designing, before
+    writing code. Fix: check 2 (files of already archived instances are deleted, not uploaded).
 
 Lesson: an AI-generated change only counts as done after a test against the real system, including a negative test.

@@ -40,7 +40,8 @@ class InstanceIngestControllerTest {
                         .content(DicomTestFiles.toBytes(DicomTestFiles.completeCt())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.studyInstanceUid").value(DicomTestFiles.STUDY_UID))
-                .andExpect(jsonPath("$.sopInstanceUid").value(DicomTestFiles.SOP_UID));
+                .andExpect(jsonPath("$.sopInstanceUid").value(DicomTestFiles.SOP_UID))
+                .andExpect(jsonPath("$.outcome").value("STORED"));
     }
 
     @Test

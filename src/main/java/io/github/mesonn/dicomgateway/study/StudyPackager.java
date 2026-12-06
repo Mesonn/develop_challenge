@@ -79,7 +79,8 @@ public class StudyPackager {
         }
 
         return Optional.of(new StudyPackage(StudyMetadata.merge(studyInstanceUid, instances), zip, Files.size(zip),
-                Base64.getEncoder().encodeToString(sha256.digest()), List.copyOf(files)));
+                Base64.getEncoder().encodeToString(sha256.digest()), List.copyOf(files),
+                instances.stream().map(InstanceMetadata::sopInstanceUid).toList()));
     }
 
     /** One folder per series. The Series UID is not required at ingest, so it is only used if it is a valid UID. */

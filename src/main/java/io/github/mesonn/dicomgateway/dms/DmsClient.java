@@ -7,9 +7,12 @@ import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -61,10 +64,15 @@ public class DmsClient {
                 .build();
     }
 
-    /** Uploads the study's ZIP and creates the document. @return the DMS document id */
-    public String archive(StudyPackage study) throws IOException {
+    /**
+     * Uploads the study's ZIP and creates the document.
+     *
+     * @param filename the document's file name in the DMS
+     * @return the DMS document id
+     */
+    public String archive(StudyPackage study, String filename) throws IOException {
         String contentLocationUri = upload(study.zipFile());
-        return createDocument(study, contentLocationUri);
+        return createDocument(study, filename, contentLocationUri);
     }
 
     /**
@@ -104,16 +112,16 @@ public class DmsClient {
     }
 
     /** @return the document id, the last path segment of the Location {@code /dms/r/{repo}/o2m/{id}?sourceId=...} */
-    String createDocument(StudyPackage study, String contentLocationUri) {
+    String createDocument(StudyPackage study, String filename, String contentLocationUri) {
         StudyMetadata metadata = study.metadata();
         StoreRequest request = new StoreRequest(
-                study.zipFile().getFileName().toString(),
+                filename,
                 sourceId,
                 dms.category(),
                 contentLocationUri,
                 new SourceProperties(
                         properties(metadata),
-                        metadata.studyInstanceUid(),            // the DMS's own duplicate recognition
+                        uniqueTag(study.sopInstanceUids()),     // the DMS's own duplicate recognition
                         "SHA256:" + study.sha256Base64()));     // the DMS checks the file arrived unchanged
 
         URI location = http.post().uri("/dms/r/{repo}/o2m", dms.repositoryId())
@@ -144,6 +152,22 @@ public class DmsClient {
             return Optional.empty();
         }
         return result.items().stream().map(SearchResult.Item::id).findFirst();
+    }
+
+    /**
+     * d.3 uses {@code uniqueTag} to recognize duplicates. It is a hash of the images' SOP Instance UIDs: the same
+     * images give the same tag, in any order. The Study UID alone would not do, because a supplement document for
+     * late instances has the same Study UID but different images.
+     */
+    static String uniqueTag(List<String> sopInstanceUids) {
+        MessageDigest sha256;
+        try {
+            sha256 = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("Every Java runtime has SHA-256", e);
+        }
+        sopInstanceUids.stream().sorted().forEach(uid -> sha256.update((uid + "\n").getBytes(UTF_8)));
+        return Base64.getEncoder().encodeToString(sha256.digest());
     }
 
     /** The 8 archive fields as DMS properties. A field without a value is left out (not sent as empty). */
