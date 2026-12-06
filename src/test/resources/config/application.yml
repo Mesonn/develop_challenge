@@ -1,0 +1,4 @@
+# Test-only overrides (loaded in addition to the main application.yml, with higher priority).
+gateway:
+  storage:
+    directory: target/test-data

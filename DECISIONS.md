@@ -28,6 +28,12 @@ Format: decision, alternatives considered, reason.
   so all ~180 default values are valid. The app fills `{{AE_TITLE}}`, `{{DICOM_PORT}}`, `{{INGEST_URL}}` and
   imports/deploys it via the BridgeLink REST API. The fixed channel ID makes a re-deploy update the same channel.
 - **Measured:** 133 CT instances in 43 s (~3/s) through BridgeLink. Fine for the challenge; see Part D for scaling.
+- **Retry rules** (added in step 5, after testing failures with the real app): the HTTP Sender queues *every* response
+  ≥ 400 and retries it forever. A response transformer ends a message as **ERROR** when the app answers **400**
+  (data that can never be stored → no poison-message loop; visible in the BridgeLink dashboard, can be reprocessed).
+  5xx and "no connection" stay **QUEUED** and are retried. When in doubt the channel retries: it never drops data.
+- **Heap:** BridgeLink's default `-Xmx256m` is too small for DICOM. A queued 7 MB X-ray is re-read from its database as
+  Base64 text and every retry failed with `OutOfMemoryError`. docker-compose sets 2 GB (`MP_VMOPTIONS`).
 
 ## D4: Reject unknown calling AE titles at association level (BridgeLink extension)
 
@@ -70,6 +76,21 @@ Format: decision, alternatives considered, reason.
   To check against the demo system.
 - **License:** the OpenAPI spec says it must not be passed on, so it is linked, not copied into this repository.
 
+## D7: Ingest = disk first, then answer
+
+- **Decision:** `POST /api/instances` streams the body to `data/tmp/<uuid>.part`, forces it to disk (fsync), reads the
+  header with dcm4che, then moves the file **atomically** to `data/incoming/<StudyUID>/<SOPUID>.dcm`. Only then the
+  answer is 200. Unusable data → `data/rejected/` + 400. Disk errors → 500 (BridgeLink retries).
+- **Why:** "No data loss" means an acknowledgement is a promise. Before the 200, BridgeLink still owns the data
+  (queue); after it, the file is complete on our disk. A leftover `.part` after a crash was never acknowledged, so it is
+  deleted at startup (the sender re-sends). The SOP Instance UID as file name makes a re-delivery idempotent (same file).
+- **Details:** UIDs are validated (digits and dots, ≤ 64 chars) before they are used as paths: no path traversal.
+  Empty and missing tags both mean "no value" (the LIDC data has empty name/birth date/accession number).
+  `InstanceMetadata.toString()` is overridden so patient data never reaches a log line. Only the header is parsed
+  (`readDatasetUntilPixelData`), never the pixel data.
+- **Alternatives:** parse in memory before writing (fails for large instances, data lost on crash); a database BLOB
+  (bigger DB, no benefit over files for a store-and-forward buffer).
+
 ## Where I corrected the AI
 
 Mistakes in AI-generated code that were caught by testing each step against the real containers:
@@ -81,5 +102,10 @@ Mistakes in AI-generated code that were caught by testing each step against the 
    TRACE log), so unknown AEs were still accepted. Found by the negative test (non-allowed AE must fail). Fix: `server-lib`.
 3. **`.env` placeholders `<your-api-key>` broke `source .env`** (`<` is shell redirection). Fix: plain placeholders.
 4. **`List.of(...)` can't be serialized by XStream** under Java 17+ module rules. Fix: `ArrayList`.
+5. **"Queue on failure = no data loss" was only half tested.** The step-3 test stopped the receiver (connection refused).
+   With the real app returning HTTP 500, every retry died with `OutOfMemoryError` (256 MB heap). The message stayed
+   safe in the queue but was never delivered. Fix: 2 GB heap; re-tested, including a BridgeLink restart.
+6. **Poison-message loop.** The same channel retried an invalid instance (HTTP 400) every 10 s forever, each time
+   adding a copy to `rejected/`. Fix: response transformer (D3, retry rules).
 
 Lesson: an AI-generated change only counts as done after a test against the real system, including a negative test.

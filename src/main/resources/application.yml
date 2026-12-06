@@ -7,3 +7,8 @@ spring:
 
 server:
   port: 8080
+
+gateway:
+  storage:
+    # Received files wait here until the DMS upload is confirmed (tmp/, incoming/, rejected/ are created below it).
+    directory: ${GATEWAY_DATA_DIR:data}
