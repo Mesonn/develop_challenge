@@ -6,6 +6,9 @@ import com.mirth.connect.model.Filter;
 import com.mirth.connect.model.Transformer;
 import com.mirth.connect.model.converters.ObjectXMLSerializer;
 import com.mirth.connect.plugins.datatypes.dicom.DICOMDataTypeProperties;
+import com.mirth.connect.plugins.datatypes.raw.RawDataTypeProperties;
+import com.mirth.connect.plugins.javascriptstep.JavaScriptStep;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -60,7 +63,7 @@ public class GenerateChannel {
         dest.setTransportName("HTTP Sender");
         dest.setProperties(http);
         dest.setTransformer(dicomTransformer());
-        dest.setResponseTransformer(dicomTransformer());
+        dest.setResponseTransformer(stopRetryOn400());
         dest.setFilter(new Filter());
         dest.setEnabled(true);
 
@@ -79,6 +82,34 @@ public class GenerateChannel {
         channel.addDestination(dest);
 
         System.out.println(ObjectXMLSerializer.getInstance().serialize(channel));
+    }
+
+    /**
+     * The HTTP Sender queues every response >= 400 and retries it forever. A 400 from the gateway app means
+     * "this data can never be stored" (the app keeps a copy in its rejected/ folder), so retrying it is a
+     * poison-message loop. This response transformer ends such a message as ERROR after one attempt.
+     * Everything else that fails (5xx, no connection) stays QUEUED and is retried.
+     */
+    private static Transformer stopRetryOn400() {
+        JavaScriptStep step = new JavaScriptStep();
+        step.setName("Do not retry data the gateway rejected (HTTP 400)");
+        step.setSequenceNumber("0");
+        step.setEnabled(true);
+        step.setScript("""
+                // responseStatusLine is set by the HTTP Sender, e.g. "HTTP/1.1 400 "
+                var statusCode = String($('responseStatusLine')).split(' ')[1];
+                if (statusCode == '400') {
+                    responseStatus = ERROR;
+                    responseStatusMessage = 'Gateway rejected the instance as unusable DICOM (HTTP 400); not retried.';
+                }""");
+
+        Transformer t = new Transformer();
+        t.setInboundDataType("RAW");    // the response is the app's JSON, not DICOM
+        t.setOutboundDataType("RAW");
+        t.setInboundProperties(new RawDataTypeProperties());
+        t.setOutboundProperties(new RawDataTypeProperties());
+        t.setElements(new ArrayList<>(List.of(step)));
+        return t;
     }
 
     private static Transformer dicomTransformer() {

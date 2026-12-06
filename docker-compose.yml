@@ -30,6 +30,10 @@ services:
     ports:
       - "8443:8443"     # admin REST API (used by our app to import/deploy the channel)
       - "11112:11112"   # DICOM listener of the deployed channel
+    environment:
+      # Java heap in MB (the image default is 256). A queued DICOM message is re-read from BridgeLink's database
+      # as Base64 text; with 256 MB a 7 MB X-ray already failed with OutOfMemoryError on every retry.
+      MP_VMOPTIONS: "2048"
     extra_hosts:
       - "host.docker.internal:host-gateway"   # lets the channel reach the Spring app on the host during development
     volumes:

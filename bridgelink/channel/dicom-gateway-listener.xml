@@ -140,11 +140,33 @@
         <outboundProperties class="com.mirth.connect.plugins.datatypes.dicom.DICOMDataTypeProperties" version="26.9.0"/>
       </transformer>
       <responseTransformer version="26.9.0">
-        <elements/>
-        <inboundDataType>DICOM</inboundDataType>
-        <outboundDataType>DICOM</outboundDataType>
-        <inboundProperties class="com.mirth.connect.plugins.datatypes.dicom.DICOMDataTypeProperties" version="26.9.0"/>
-        <outboundProperties class="com.mirth.connect.plugins.datatypes.dicom.DICOMDataTypeProperties" version="26.9.0"/>
+        <elements>
+          <com.mirth.connect.plugins.javascriptstep.JavaScriptStep version="26.9.0">
+            <name>Do not retry data the gateway rejected (HTTP 400)</name>
+            <sequenceNumber>0</sequenceNumber>
+            <enabled>true</enabled>
+            <script>// responseStatusLine is set by the HTTP Sender, e.g. &quot;HTTP/1.1 400 &quot;
+var statusCode = String($(&apos;responseStatusLine&apos;)).split(&apos; &apos;)[1];
+if (statusCode == &apos;400&apos;) {
+    responseStatus = ERROR;
+    responseStatusMessage = &apos;Gateway rejected the instance as unusable DICOM (HTTP 400); not retried.&apos;;
+}</script>
+          </com.mirth.connect.plugins.javascriptstep.JavaScriptStep>
+        </elements>
+        <inboundDataType>RAW</inboundDataType>
+        <outboundDataType>RAW</outboundDataType>
+        <inboundProperties class="com.mirth.connect.plugins.datatypes.raw.RawDataTypeProperties" version="26.9.0">
+          <batchProperties class="com.mirth.connect.plugins.datatypes.raw.RawBatchProperties" version="26.9.0">
+            <splitType>JavaScript</splitType>
+            <batchScript></batchScript>
+          </batchProperties>
+        </inboundProperties>
+        <outboundProperties class="com.mirth.connect.plugins.datatypes.raw.RawDataTypeProperties" version="26.9.0">
+          <batchProperties class="com.mirth.connect.plugins.datatypes.raw.RawBatchProperties" version="26.9.0">
+            <splitType>JavaScript</splitType>
+            <batchScript></batchScript>
+          </batchProperties>
+        </outboundProperties>
       </responseTransformer>
       <filter version="26.9.0">
         <elements/>
